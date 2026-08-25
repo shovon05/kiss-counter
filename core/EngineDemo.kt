@@ -1,32 +1,33 @@
-package core
+package com.shovon.kisscounter.core ে
 
-/**
- * Demonstrates how the KissEngine works using a mock audio source.
- *
- * This file is NOT part of the app.
- * It exists to prove engine correctness.
- */
 fun main() {
+    println("=== Kiss Engine Demo Start ===")
+    
+
     val audioSource = MockAudioInputSource()
-    val engine = SimpleKissEngine(audioSource)
+    
 
-    engine.setOnKissDetectedListener {
-        println("💋 Kiss detected! confidence=${it.confidence}")
+    val detector = KissDetector(energyThreshold = 0.35f, cooldownMillis = 500)
+    val engine = SimpleKissEngine(audioSource, detector)
+    
+
+    engine.onKissDetected = {
+        println("✅ KISS DETECTED! Total count: ${engine.state.kissCount}")
     }
+    
 
-    println("Starting engine...")
     engine.start()
+    
 
-    println("Emitting silence")
-    audioSource.emitSilence()
+    println("Testing low energy (silence/speech)...")
+    val silenceFrame = FloatArray(1024) { 0.1f } ে
+    audioSource.feedAudio(silenceFrame)
+    
 
-    println("Emitting kiss")
-    audioSource.emitKiss()
-
-    println("Emitting another kiss")
-    audioSource.emitKiss()
-
+    println("Testing high energy (kiss sound)...")
+    val kissFrame = FloatArray(1024) { 0.8f } 
+    audioSource.feedAudio(kissFrame)
+    
     engine.stop()
-
-    println("Total kisses detected: ${engine.getKissCount()}")
+    println("=== Kiss Engine Demo Finished ===")
 }
