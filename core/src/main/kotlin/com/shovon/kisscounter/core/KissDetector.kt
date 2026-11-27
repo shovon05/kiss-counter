@@ -1,0 +1,421 @@
+package com.shovon.kisscounter.core
+
+import kotlin.math.abs
+
+/**
+ * Result of analyzing a single audio frame in [KissDetector].
+ *
+ * @property detected `true` if a complete kiss burst was confirmed on this frame.
+ * @property confidence Confidence score in `[0.0f, 1.0f]` (`frame` confidence while analyzing,
+ *   or aggregated burst confidence when [detected] is `true`).
+ * @property durationMillis Confirmed burst duration in milliseconds when [detected] is `true`.
+ * @property state Current [DetectorState] after processing the frame.
+ * @property features Acoustic features extracted from the frame.
+ */
+data class DetectionResult(
+    val detected: Boolean,
+    val confidence: Float,
+    val durationMillis: Long,
+    val state: DetectorState,
+    val features: AcousticFeatures
+)
+
+/**
+ * Stateful, real-time acoustic kiss-event detector implementing `docs/DETECTION_RULES.md`,
+ * `docs/KISS_EVENT.md`, and `docs/ENGINE_STATE_MACHINE.md`.
+ *
+ * Uses sample-driven progression time so detection behaves identically on live 16 kHz hardware
+ * streams and deterministic unit tests.
+ */
+class KissDetector(
+    private val sampleRateHz: Int = AudioFormatSpec.REQUIRED_SAMPLE_RATE_HZ,
+    private val minDurationMs: Long = DEFAULT_MIN_DURATION_MS,
+    private val maxDurationMs: Long = DEFAULT_MAX_DURATION_MS,
+    private val maxGapMs: Long = DEFAULT_MAX_GAP_MS,
+    private val cooldownMillis: Long = DEFAULT_COOLDOWN_MS,
+    private val minConsecutiveFrames: Int = DEFAULT_MIN_CONSECUTIVE_FRAMES,
+    initialSensitivity: Float = DEFAULT_SENSITIVITY
+) {
+    private var state: DetectorState = DetectorState.INITIALIZED
+    private var sensitivity: Float = initialSensitivity.coerceIn(0f, 1f)
+
+    // Sample-clock progression (in milliseconds) for deterministic temporal gating
+    private var elapsedMs: Long = 0L
+
+    // Adaptive background noise floor (asymmetric EMA tracking quiet baseline)
+    private var noiseFloor: Float = INITIAL_NOISE_FLOOR
+
+    // Active candidate burst state (used while in ANALYZING)
+    private var burstStartMs: Long = 0L
+    private var lastActiveMs: Long = 0L
+    private var activeFrameCount: Int = 0
+    private var confidenceSum: Float = 0f
+    private var maxConfidence: Float = 0f
+
+    // Cooldown and long-audio refractory state
+    private var cooldownUntilMs: Long = 0L
+    private var refractoryUntilSilence: Boolean = false
+    private var lastSilenceMs: Long = 0L
+    private var inSilenceGap: Boolean = false
+
+    // Recent confirmed/candidate onset timestamps for robotic periodicity rejection
+    private val recentBurstOnsets = ArrayDeque<Long>(PERIODIC_HISTORY_SIZE)
+
+    /** Returns the current [DetectorState]. */
+    fun getState(): DetectorState = state
+
+    /** Returns the current normalized sensitivity in `[0.0f, 1.0f]`. */
+    fun getSensitivity(): Float = sensitivity
+
+    /** Updates sensitivity (`0.0f` = strict, `0.5f` = balanced, `1.0f` = sensitive). */
+    fun setSensitivity(value: Float) {
+        sensitivity = value.coerceIn(0f, 1f)
+    }
+
+    /** Returns the current adaptive background noise floor estimate. */
+    fun getNoiseFloor(): Float = noiseFloor
+
+    /** Transitions from [DetectorState.INITIALIZED] to [DetectorState.LISTENING]. */
+    fun start() {
+        if (state == DetectorState.ERROR) return
+        resetBurstState()
+        refractoryUntilSilence = false
+        state = DetectorState.LISTENING
+    }
+
+    /** Resets operational buffers and transitions back to [DetectorState.INITIALIZED]. */
+    fun reset() {
+        resetBurstState()
+        elapsedMs = 0L
+        cooldownUntilMs = 0L
+        noiseFloor = INITIAL_NOISE_FLOOR
+        refractoryUntilSilence = false
+        inSilenceGap = false
+        recentBurstOnsets.clear()
+        state = DetectorState.INITIALIZED
+    }
+
+    /** Transitions detector into [DetectorState.ERROR] until [reset] is called. */
+    fun fail() {
+        resetBurstState()
+        state = DetectorState.ERROR
+    }
+
+    /**
+     * Convenience boolean wrapper around [analyzeFrame] for simple callers.
+     */
+    fun analyze(frame: FloatArray): Boolean = analyzeFrame(frame).detected
+
+    /**
+     * Analyzes one contiguous PCM audio frame and advances the detector state machine.
+     */
+    fun analyzeFrame(frame: FloatArray): DetectionResult {
+        if (state == DetectorState.ERROR) {
+            return DetectionResult(
+                detected = false,
+                confidence = 0f,
+                durationMillis = 0L,
+                state = DetectorState.ERROR,
+                features = AcousticFeatures(0f, 0f, 0f, 0f, 0f)
+            )
+        }
+
+        val features = try {
+            AcousticFeatureExtractor.extract(frame)
+        } catch (e: IllegalArgumentException) {
+            fail()
+            throw e
+        }
+
+        if (state == DetectorState.INITIALIZED) {
+            state = DetectorState.LISTENING
+        }
+
+        val frameDurationMs = ((frame.size * 1000L) / sampleRateHz).coerceAtLeast(1L)
+        val frameStartMs = elapsedMs
+        elapsedMs += frameDurationMs
+
+        // Handle COOLDOWN -> LISTENING transition once cooldown expires
+        if (state == DetectorState.COOLDOWN) {
+            if (frameStartMs < cooldownUntilMs) {
+                updateNoiseFloorSlowly(features.rms)
+                return DetectionResult(
+                    detected = false,
+                    confidence = 0f,
+                    durationMillis = 0L,
+                    state = state,
+                    features = features
+                )
+            }
+            state = DetectorState.LISTENING
+        }
+
+        val snr = features.rms / maxOf(noiseFloor, MIN_NOISE_FLOOR)
+        val frameConfidence = scoreFrame(features, snr)
+        val isCandidateFrame = isCandidate(features, snr, frameConfidence)
+
+        // If a previous burst exceeded maxDurationMs (continuous speech/music), wait for silence
+        if (refractoryUntilSilence) {
+            if (!isCandidateFrame) {
+                if (!inSilenceGap) {
+                    inSilenceGap = true
+                    lastSilenceMs = frameStartMs
+                }
+                if (elapsedMs - lastSilenceMs >= maxGapMs) {
+                    refractoryUntilSilence = false
+                    inSilenceGap = false
+                }
+            } else {
+                inSilenceGap = false
+            }
+            updateNoiseFloorSlowly(features.rms)
+            return DetectionResult(
+                detected = false,
+                confidence = frameConfidence,
+                durationMillis = 0L,
+                state = state,
+                features = features
+            )
+        }
+
+        return when (state) {
+            DetectorState.LISTENING -> {
+                if (isCandidateFrame) {
+                    // Transition LISTENING -> ANALYZING
+                    state = DetectorState.ANALYZING
+                    burstStartMs = frameStartMs
+                    lastActiveMs = elapsedMs
+                    activeFrameCount = 1
+                    confidenceSum = frameConfidence
+                    maxConfidence = frameConfidence
+                } else {
+                    updateNoiseFloor(features.rms)
+                }
+                DetectionResult(
+                    detected = false,
+                    confidence = frameConfidence,
+                    durationMillis = 0L,
+                    state = state,
+                    features = features
+                )
+            }
+
+            DetectorState.ANALYZING -> {
+                if (isCandidateFrame) {
+                    lastActiveMs = elapsedMs
+                    activeFrameCount++
+                    confidenceSum += frameConfidence
+                    if (frameConfidence > maxConfidence) {
+                        maxConfidence = frameConfidence
+                    }
+
+                    val currentSpanMs = lastActiveMs - burstStartMs
+                    if (currentSpanMs > maxDurationMs) {
+                        // Too long -> continuous audio / speech rejection
+                        resetBurstState()
+                        refractoryUntilSilence = true
+                        inSilenceGap = false
+                        state = DetectorState.LISTENING
+                    }
+
+                    DetectionResult(
+                        detected = false,
+                        confidence = frameConfidence,
+                        durationMillis = 0L,
+                        state = state,
+                        features = features
+                    )
+                } else {
+                    val gapMs = elapsedMs - lastActiveMs
+                    if (gapMs <= maxGapMs) {
+                        // Allow short intra-kiss dip (<= 100 ms per KISS_EVENT.md)
+                        DetectionResult(
+                            detected = false,
+                            confidence = frameConfidence,
+                            durationMillis = 0L,
+                            state = state,
+                            features = features
+                        )
+                    } else {
+                        // Gap exceeded 100 ms: evaluate candidate burst
+                        evaluateCompletedBurst(features)
+                    }
+                }
+            }
+
+            DetectorState.INITIALIZED,
+            DetectorState.COOLDOWN,
+            DetectorState.ERROR -> DetectionResult(
+                detected = false,
+                confidence = 0f,
+                durationMillis = 0L,
+                state = state,
+                features = features
+            )
+        }
+    }
+
+    private fun evaluateCompletedBurst(features: AcousticFeatures): DetectionResult {
+        val activeDurationMs = (lastActiveMs - burstStartMs).coerceAtLeast(0L)
+        val avgConfidence = if (activeFrameCount > 0) confidenceSum / activeFrameCount else 0f
+        val aggregatedConfidence = (0.55f * maxConfidence + 0.45f * avgConfidence).coerceIn(0f, 1f)
+        val onsetMs = burstStartMs
+
+        val meetsDuration = activeDurationMs in minDurationMs..maxDurationMs
+        val meetsStability = activeFrameCount >= minConsecutiveFrames
+        val meetsConfidence = aggregatedConfidence >= confidenceThreshold()
+        val isPeriodic = checkAndRecordPeriodicity(onsetMs)
+
+        resetBurstState()
+
+        return if (meetsDuration && meetsStability && meetsConfidence && !isPeriodic) {
+            // ANALYZING -> COOLDOWN (only transition that increments kiss count)
+            state = DetectorState.COOLDOWN
+            cooldownUntilMs = elapsedMs + cooldownMillis
+            DetectionResult(
+                detected = true,
+                confidence = aggregatedConfidence,
+                durationMillis = activeDurationMs,
+                state = state,
+                features = features
+            )
+        } else {
+            // ANALYZING -> LISTENING (candidate rejected)
+            state = DetectorState.LISTENING
+            DetectionResult(
+                detected = false,
+                confidence = aggregatedConfidence,
+                durationMillis = activeDurationMs,
+                state = state,
+                features = features
+            )
+        }
+    }
+
+    private fun isCandidate(
+        features: AcousticFeatures,
+        snr: Float,
+        frameConfidence: Float
+    ): Boolean {
+        val minRms = minRmsThreshold()
+        val requiredSnr = snrThreshold() * 0.85f
+        return features.rms >= minRms &&
+            snr >= requiredSnr &&
+            features.highFreqRatio >= MIN_CANDIDATE_HF_RATIO &&
+            features.zeroCrossingRate >= MIN_CANDIDATE_ZCR &&
+            frameConfidence >= MIN_CANDIDATE_CONFIDENCE
+    }
+
+    private fun scoreFrame(features: AcousticFeatures, snr: Float): Float {
+        val snrTarget = snrThreshold()
+        val snrScore = ((snr - snrTarget * 0.6f) / (snrTarget * 1.8f)).coerceIn(0f, 1f)
+
+        // Lip-smack bursts have strong mid/high-frequency content (hfRatio ~ 0.45..1.65)
+        val hfScore = bandScore(
+            value = features.highFreqRatio,
+            lowStart = 0.25f,
+            idealLow = 0.50f,
+            idealHigh = 1.55f,
+            highEnd = 1.95f
+        )
+
+        // Kiss ZCR sits comfortably between low voiced vowels and harsh static
+        val zcrScore = bandScore(
+            value = features.zeroCrossingRate,
+            lowStart = 0.05f,
+            idealLow = 0.12f,
+            idealHigh = 0.52f,
+            highEnd = 0.80f
+        )
+
+        // Impulsive bursts exhibit higher crest factor than sustained tones/noise
+        val crestScore = ((features.crestFactor - 1.25f) / 2.25f).coerceIn(0f, 1f)
+
+        return (0.35f * snrScore +
+            0.30f * hfScore +
+            0.20f * zcrScore +
+            0.15f * crestScore).coerceIn(0f, 1f)
+    }
+
+    private fun bandScore(
+        value: Float,
+        lowStart: Float,
+        idealLow: Float,
+        idealHigh: Float,
+        highEnd: Float
+    ): Float = when {
+        value <= lowStart || value >= highEnd -> 0f
+        value in idealLow..idealHigh -> 1f
+        value < idealLow -> (value - lowStart) / (idealLow - lowStart)
+        else -> (highEnd - value) / (highEnd - idealHigh)
+    }
+
+    private fun checkAndRecordPeriodicity(onsetMs: Long): Boolean {
+        recentBurstOnsets.addLast(onsetMs)
+        if (recentBurstOnsets.size > PERIODIC_HISTORY_SIZE) {
+            recentBurstOnsets.removeFirst()
+        }
+        if (recentBurstOnsets.size < 4) return false
+
+        val intervals = LongArray(recentBurstOnsets.size - 1)
+        val list = recentBurstOnsets.toList()
+        for (i in 0 until intervals.size) {
+            intervals[i] = list[i + 1] - list[i]
+        }
+        val avg = intervals.average()
+        if (avg <= 0.0 || avg > MAX_PERIODIC_INTERVAL_MS) return false
+
+        // Reject robotic metronome/clock-like intervals within 6% of their mean
+        return intervals.all { abs(it - avg) / avg <= PERIODIC_JITTER_TOLERANCE }
+    }
+
+    private fun updateNoiseFloor(rms: Float) {
+        // Asymmetric estimator: drops smoothly when room quiets, resists spiking during loud speech
+        noiseFloor = when {
+            rms < noiseFloor -> 0.88f * noiseFloor + 0.12f * rms
+            rms <= noiseFloor * 1.8f + 0.005f -> 0.97f * noiseFloor + 0.03f * rms
+            else -> 0.996f * noiseFloor + 0.004f * (noiseFloor * 1.5f)
+        }.coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+    }
+
+    private fun updateNoiseFloorSlowly(rms: Float) {
+        if (rms < noiseFloor * 1.5f) {
+            noiseFloor = (0.97f * noiseFloor + 0.03f * rms).coerceIn(MIN_NOISE_FLOOR, MAX_NOISE_FLOOR)
+        }
+    }
+
+    private fun resetBurstState() {
+        burstStartMs = 0L
+        lastActiveMs = 0L
+        activeFrameCount = 0
+        confidenceSum = 0f
+        maxConfidence = 0f
+    }
+
+    private fun confidenceThreshold(): Float = lerp(0.85f, 0.62f, sensitivity)
+    private fun snrThreshold(): Float = lerp(4.2f, 2.2f, sensitivity)
+    private fun minRmsThreshold(): Float = lerp(0.055f, 0.016f, sensitivity)
+
+    private fun lerp(start: Float, end: Float, t: Float): Float = start + (end - start) * t
+
+    companion object {
+        const val DEFAULT_MIN_DURATION_MS = 40L
+        const val DEFAULT_MAX_DURATION_MS = 300L
+        const val DEFAULT_MAX_GAP_MS = 100L
+        const val DEFAULT_COOLDOWN_MS = 500L
+        const val DEFAULT_MIN_CONSECUTIVE_FRAMES = 2
+        const val DEFAULT_SENSITIVITY = 0.5f
+
+        private const val INITIAL_NOISE_FLOOR = 0.008f
+        private const val MIN_NOISE_FLOOR = 0.004f
+        private const val MAX_NOISE_FLOOR = 0.12f
+
+        private const val MIN_CANDIDATE_HF_RATIO = 0.30f
+        private const val MIN_CANDIDATE_ZCR = 0.06f
+        private const val MIN_CANDIDATE_CONFIDENCE = 0.45f
+
+        private const val PERIODIC_HISTORY_SIZE = 4
+        private const val MAX_PERIODIC_INTERVAL_MS = 1200.0
+        private const val PERIODIC_JITTER_TOLERANCE = 0.06
+    }
+}

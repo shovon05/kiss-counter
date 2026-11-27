@@ -1,6 +1,0 @@
-<TextView
-    android:id="@+id/kissCountText"
-    android:layout_width="wrap_content"
-    android:layout_height="wrap_content"
-    android:text="Kisses: 0"
-    android:textSize="24sp" />
