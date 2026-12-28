@@ -33,3 +33,10 @@ tasks.register<JavaExec>("runDemo") {
     classpath = sourceSets.main.get().runtimeClasspath
     mainClass.set("com.android.kissi.core.EngineDemoKt")
 }
+
+tasks.register<JavaExec>("runEval") {
+    group = "verification"
+    description = "Runs the synthetic sanity benchmark comparing legacy vs Phase 4 detector"
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("com.android.kissi.core.DetectorEvaluatorKt")
+}

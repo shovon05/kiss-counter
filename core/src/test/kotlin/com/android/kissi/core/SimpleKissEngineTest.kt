@@ -50,7 +50,6 @@ class SimpleKissEngineTest {
             AudioFormatSpec(sampleRateHz = 44_100),
             AudioFormatSpec(channels = 2),
             AudioFormatSpec(encoding = AudioEncoding.PCM_FLOAT),
-            AudioFormatSpec(isLiveMicrophone = false),
             AudioFormatSpec(frameDurationMs = 10)
         )
 
@@ -74,6 +73,19 @@ class SimpleKissEngineTest {
             engine.resetCount()
             assertEquals(EngineState.IDLE, engine.getState())
         }
+
+        // Strict live-only mode still rejects non-live sources when requested
+        val strictSource = MockAudioInputSource(formatSpec = AudioFormatSpec(isLiveMicrophone = false))
+        val strictEngine = SimpleKissEngine(strictSource, allowFileSources = false)
+        strictEngine.start()
+        assertEquals(EngineState.ERROR, strictEngine.getState())
+
+        // Default Phase 4 mode allows file sources for tests, evaluation, and training
+        val fileSource = MockAudioInputSource(formatSpec = AudioFormatSpec(isLiveMicrophone = false))
+        val fileEngine = SimpleKissEngine(fileSource)
+        fileEngine.start()
+        assertEquals(EngineState.RUNNING, fileEngine.getState())
+        fileEngine.stop()
     }
 
     @Test
@@ -123,6 +135,7 @@ class SimpleKissEngineTest {
 
         val engine = SimpleKissEngine(
             audioSource = source,
+            detector = KissDetector(cooldownMillis = 500L, maxGapMs = 100L),
             clockMillis = { fakeClock.addAndGet(100L) }
         )
         engine.setOnKissDetectedListener { emittedEvents.add(it) }

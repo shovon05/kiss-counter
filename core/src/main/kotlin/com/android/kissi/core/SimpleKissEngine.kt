@@ -18,7 +18,8 @@ class SimpleKissEngine(
     private val audioSource: AudioInputSource,
     private val detector: KissDetector = KissDetector(),
     private val queueCapacity: Int = DEFAULT_QUEUE_CAPACITY,
-    private val clockMillis: () -> Long = { System.currentTimeMillis() }
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val allowFileSources: Boolean = true
 ) : KissEngine {
 
     private val state = AtomicReference(EngineState.IDLE)
@@ -54,7 +55,7 @@ class SimpleKissEngine(
             }
 
             // Enforce AUDIO_CONSTRAINTS.md before starting capture
-            val formatError = audioSource.formatSpec.validate()
+            val formatError = audioSource.formatSpec.validate(allowFileSource = allowFileSources)
             if (formatError != null) {
                 emitErrorAndHaltLocked(formatError)
                 return
