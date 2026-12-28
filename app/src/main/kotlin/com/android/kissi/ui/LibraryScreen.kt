@@ -40,7 +40,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,7 +88,7 @@ fun LibraryScreen(
 ) {
     val haptics = LocalCozyHaptics.current
 
-    var selectedId by remember { mutableStateOf<String?>(null) }
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var playerDurationMs by remember { mutableLongStateOf(0L) }
@@ -95,7 +98,7 @@ fun LibraryScreen(
     var renameTarget by remember { mutableStateOf<RecordingMetadata?>(null) }
     var deleteTarget by remember { mutableStateOf<RecordingMetadata?>(null) }
     var shareTarget by remember { mutableStateOf<RecordingMetadata?>(null) }
-    var playCleanCopy by remember { mutableStateOf(false) }
+    var playCleanCopy by rememberSaveable { mutableStateOf(false) }
     var scrubPreviewFraction by remember { mutableStateOf<Float?>(null) }
 
     fun releasePlayer() {
@@ -504,6 +507,9 @@ fun LibraryScreen(
                                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                                                 modifier = Modifier
                                                     .clip(CircleShape)
+                                                    .semantics {
+                                                        contentDescription = "Jump to kiss at ${formatDuration(marker.timestampMs)}"
+                                                    }
                                                     .clickable {
                                                         haptics?.softTap()
                                                         // Slight pre-roll so user hears the full kiss

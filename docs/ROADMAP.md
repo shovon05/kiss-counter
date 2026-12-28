@@ -17,8 +17,8 @@ Kiss Counter is evolving into a fully offline, open-source Android voice recorde
    - Rapid-kiss cooldown (`150 ms`), gap (`60 ms`), periodicity rejection disabled by default, WAV file sources (`WavAudioInputSource`)
    - Two-stage pipeline (`LogMelExtractor` 12×24 + `KissClassifier` / `LogisticKissClassifier` + `AcousticFallbackClassifier`)
    - `tools/fetch_freesound.py`, `tools/train_classifier.py`, `tools/data/manifest.csv`, and `:core:runEval` ready for owner's Freesound API key
-5. **Phase 5 — Personalized Mode (current)**
+5. **Phase 5 — Personalized Mode (done)**
    - Guided 5×10 kiss flow (varied distance + short rest) + 1 negative round (talking, laughing, tapping, rustling)
-   - On-device logistic regression over Phase 4 log-mel features, held-out round check, local storage, delete/retrain, Generic always available
-6. **Phase 6 — Polish & Release**
-   - Haptics/reduced-motion polish, accessibility, error/permission states, rotation/process death, full README rewrite with screenshots and attributions
+   - On-device CMVN-normalized logistic regression over Phase 4 log-mel features, peak-centered manual tap lookback, adaptive distant trigger, held-out round check, local storage, delete/retrain, Generic always available
+6. **Phase 6 — Polish & Release (current)**
+   - Reduced-motion support, accessibility labels & live regions, permanently-denied permission flow, rotation/process-death state persistence, full README rewrite, placeholder icon retained
