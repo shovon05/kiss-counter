@@ -56,6 +56,12 @@ class GiftPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_PREFER_STEREO_MIC, value).apply()
         }
 
+    var usePersonalizedModel: Boolean
+        get() = prefs.getBoolean(KEY_USE_PERSONALIZED_MODEL, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_USE_PERSONALIZED_MODEL, value).apply()
+        }
+
     /**
      * Returns today's kiss count, automatically resetting to 0 at midnight on a new day.
      */
@@ -109,6 +115,7 @@ class GiftPreferences(context: Context) {
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
         private const val KEY_NOISE_REDUCTION_ENABLED = "noise_reduction_enabled"
         private const val KEY_PREFER_STEREO_MIC = "prefer_stereo_mic"
+        private const val KEY_USE_PERSONALIZED_MODEL = "use_personalized_model"
 
         const val DEFAULT_RECIPIENT_NAME = "My Love"
         const val DEFAULT_LOVE_NOTE = "Every kiss counts — made with love just for you."

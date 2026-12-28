@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.android.kissi.GiftMilestones
 import com.android.kissi.R
 import com.android.kissi.audio.MicProbeResult
+import com.android.kissi.audio.PersonalModelRecord
 import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.KissIcons
 import com.android.kissi.ui.components.LocalCozyHaptics
@@ -58,12 +59,17 @@ fun SettingsScreen(
     hapticsEnabled: Boolean,
     noiseReductionEnabled: Boolean,
     preferStereoMic: Boolean,
+    usePersonalizedModel: Boolean,
+    personalModelRecord: PersonalModelRecord?,
     micProbe: MicProbeResult,
     onSaveGift: (name: String, note: String) -> Unit,
     onSensitivityChanged: (Float) -> Unit,
     onHapticsToggled: (Boolean) -> Unit,
     onNoiseReductionToggled: (Boolean) -> Unit,
     onPreferStereoToggled: (Boolean) -> Unit,
+    onModelModeChanged: (usePersonalized: Boolean) -> Unit,
+    onStartPersonalization: () -> Unit,
+    onDeletePersonalModel: () -> Unit,
     onResetCounts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -73,6 +79,7 @@ fun SettingsScreen(
     var noteInput by remember(loveNote) { mutableStateOf(loveNote) }
     var showSavedHint by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
+    var showDeleteModelDialog by remember { mutableStateOf(false) }
 
     val sliderState = rememberSliderState(
         value = sensitivity,
@@ -179,11 +186,114 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
 
-            InfoRow(
-                title = stringResource(R.string.model_title),
-                subtitle = stringResource(R.string.model_subtitle),
-                badge = stringResource(R.string.model_generic)
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.model_title),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                if (personalModelRecord == null) {
+                    Text(
+                        text = stringResource(R.string.model_generic_only_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            haptics?.press()
+                            onStartPersonalization()
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.model_setup_personal))
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!usePersonalizedModel) {
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics?.softTap()
+                                    onModelModeChanged(false)
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.model_generic))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    haptics?.press()
+                                    onModelModeChanged(true)
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.model_personalized))
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = {
+                                    haptics?.softTap()
+                                    onModelModeChanged(false)
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.model_generic))
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics?.press()
+                                    onModelModeChanged(true)
+                                },
+                                shape = CircleShape,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.model_personalized))
+                            }
+                        }
+                    }
+                    Text(
+                        text = stringResource(
+                            R.string.model_personal_summary,
+                            personalModelRecord.heldOutKissCaught,
+                            personalModelRecord.heldOutKissTotal,
+                            personalModelRecord.heldOutFalseCounts
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                haptics?.press()
+                                onStartPersonalization()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(stringResource(R.string.calibration_retrain))
+                        }
+                        TextButton(
+                            onClick = {
+                                haptics?.softTap()
+                                showDeleteModelDialog = true
+                            },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            )
+                        ) {
+                            Text(stringResource(R.string.btn_delete))
+                        }
+                    }
+                }
+            }
         }
 
         // Audio & Privacy
@@ -409,6 +519,38 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    if (showDeleteModelDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteModelDialog = false },
+            title = { Text(stringResource(R.string.model_delete_title)) },
+            text = { Text(stringResource(R.string.model_delete_message)) },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        haptics?.softTap()
+                        showDeleteModelDialog = false
+                    }
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics?.confirm()
+                        showDeleteModelDialog = false
+                        onDeletePersonalModel()
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_delete),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        )
     }
 
     if (showResetDialog) {

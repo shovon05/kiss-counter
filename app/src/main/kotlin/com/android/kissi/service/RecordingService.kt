@@ -29,6 +29,7 @@ import com.android.kissi.audio.AudioSourceSelector
 import com.android.kissi.audio.CallbackAudioInputSource
 import com.android.kissi.audio.KissMarker
 import com.android.kissi.audio.LiveRecordingState
+import com.android.kissi.audio.PersonalModelStore
 import com.android.kissi.audio.RecordingMetadata
 import com.android.kissi.audio.RecordingMode
 import com.android.kissi.audio.RecordingStatus
@@ -370,9 +371,16 @@ class RecordingService : Service() {
     private fun setupKissEngine() {
         tearDownKissEngine()
         val source = CallbackAudioInputSource()
+        val personalRecord = if (prefs.usePersonalizedModel) {
+            PersonalModelStore.get(this).currentRecord()
+        } else {
+            null
+        }
+        val activeClassifier = personalRecord?.classifier ?: AcousticFallbackClassifier
+        val activeThreshold = personalRecord?.threshold ?: KissDetector.DEFAULT_CLASSIFIER_THRESHOLD
         val detector = KissDetector(
-            classifier = AcousticFallbackClassifier,
-            classifierThreshold = KissDetector.DEFAULT_CLASSIFIER_THRESHOLD
+            classifier = activeClassifier,
+            classifierThreshold = activeThreshold
         )
         val engine = SimpleKissEngine(source, detector = detector).apply {
             setInitialCount(prefs.totalKisses)
