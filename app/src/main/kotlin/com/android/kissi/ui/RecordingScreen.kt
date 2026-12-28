@@ -40,7 +40,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -55,6 +58,7 @@ import com.android.kissi.ui.components.FloatingHeartsOverlay
 import com.android.kissi.ui.components.KissIcons
 import com.android.kissi.ui.components.LiveWaveformView
 import com.android.kissi.ui.components.LocalCozyHaptics
+import com.android.kissi.ui.components.LocalReducedMotion
 import com.android.kissi.ui.components.cozyPressScale
 
 @Composable
@@ -66,12 +70,13 @@ fun RecordingScreen(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalCozyHaptics.current
+    val reducedMotion = LocalReducedMotion.current
     val isPaused = state.status == RecordingStatus.PAUSED
     val isKissMode = state.mode == RecordingMode.VOICE_AND_KISS
 
     val heartScale = remember { Animatable(1f) }
-    LaunchedEffect(state.burstTrigger) {
-        if (state.burstTrigger <= 0) return@LaunchedEffect
+    LaunchedEffect(state.burstTrigger, reducedMotion) {
+        if (state.burstTrigger <= 0 || reducedMotion) return@LaunchedEffect
         heartScale.snapTo(1f)
         heartScale.animateTo(
             targetValue = 1.25f,
@@ -89,15 +94,19 @@ fun RecordingScreen(
         )
     }
 
-    val pulseAlpha by rememberInfiniteTransition(label = "recPulse").animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(850),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
+    val pulseAlpha = if (reducedMotion || isPaused) {
+        1f
+    } else {
+        rememberInfiniteTransition(label = "recPulse").animateFloat(
+            initialValue = 0.4f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(850),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseAlpha"
+        ).value
+    }
 
     val toggleInteraction = remember { MutableInteractionSource() }
     val stopInteraction = remember { MutableInteractionSource() }
@@ -225,7 +234,8 @@ fun RecordingScreen(
                                 ),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                             )
                             val lastMatch = state.lastMatchPercent
                             Text(
@@ -335,7 +345,7 @@ fun RecordingScreen(
             Spacer(modifier = Modifier.height(10.dp))
         }
 
-        if (isKissMode) {
+        if (isKissMode && !reducedMotion) {
             FloatingHeartsOverlay(burstTrigger = state.burstTrigger)
         }
     }

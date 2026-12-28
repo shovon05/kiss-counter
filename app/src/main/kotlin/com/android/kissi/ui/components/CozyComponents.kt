@@ -1,9 +1,14 @@
 package com.android.kissi.ui.components
 
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,23 +56,50 @@ import com.android.kissi.audio.KissMarker
 import com.android.kissi.audio.RecordingMode
 
 /**
+ * Composition local exposing the system reduced-motion setting (`ANIMATOR_DURATION_SCALE == 0f`).
+ */
+val LocalReducedMotion = compositionLocalOf { false }
+
+@Composable
+fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        val scale = try {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f
+            )
+        } catch (_: Throwable) {
+            1f
+        }
+        scale == 0f
+    }
+}
+
+/**
  * Adds a gentle squishy spring scale whenever the control is pressed, making
- * taps feel soft, plush, and cozy.
+ * taps feel soft, plush, and cozy. Disabled automatically when reduced motion is enabled.
  */
 fun Modifier.cozyPressScale(
     interactionSource: InteractionSource,
     pressedScale: Float = 0.95f
 ): Modifier = composed {
-    val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "cozyPressScale"
-    )
-    this.scale(scale)
+    val reducedMotion = LocalReducedMotion.current
+    if (reducedMotion) {
+        this
+    } else {
+        val pressed by interactionSource.collectIsPressedAsState()
+        val scale by animateFloatAsState(
+            targetValue = if (pressed) pressedScale else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "cozyPressScale"
+        )
+        this.scale(scale)
+    }
 }
 
 @Composable
@@ -254,11 +286,17 @@ fun PlaybackTimelineWithMarkers(
     )
 
     val displayedProgress = (dragFraction ?: progressFraction).coerceIn(0f, 1f)
+    val seekSummary = if (durationMs > 0L) {
+        "Playback timeline, ${(displayedProgress * 100).toInt()} percent, ${kissMarkers.size} kiss markers"
+    } else {
+        "Playback timeline"
+    }
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(74.dp)
+            .semantics { contentDescription = seekSummary }
             .pointerInput(durationMs) {
                 detectTapGestures { offset ->
                     val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)

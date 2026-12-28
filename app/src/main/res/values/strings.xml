@@ -18,6 +18,9 @@
 
     <string name="btn_record">Record</string>
     <string name="btn_allow_mic_short">Allow mic</string>
+    <string name="btn_open_app_settings">Open app settings</string>
+    <string name="btn_open_app_settings_short">Settings</string>
+    <string name="permission_permanently_denied_hint">Microphone permission is turned off. Tap above to enable it in app settings.</string>
     <string name="btn_pause">Pause</string>
     <string name="btn_resume">Resume</string>
     <string name="btn_stop">Stop</string>

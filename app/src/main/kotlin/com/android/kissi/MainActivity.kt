@@ -55,7 +55,9 @@ import com.android.kissi.ui.RecordingScreen
 import com.android.kissi.ui.SettingsScreen
 import com.android.kissi.ui.components.KissIcons
 import com.android.kissi.ui.components.LocalCozyHaptics
+import com.android.kissi.ui.components.LocalReducedMotion
 import com.android.kissi.ui.components.rememberCozyHaptics
+import com.android.kissi.ui.components.rememberReducedMotion
 import com.android.kissi.ui.theme.KissCounterTheme
 import java.io.File
 import kotlin.concurrent.thread
@@ -127,6 +129,16 @@ class MainActivity : ComponentActivity() {
         personalModelStore = PersonalModelStore.get(this)
         calibrationSession = CalibrationSession(this)
 
+        if (savedInstanceState != null) {
+            savedInstanceState.getString(KEY_SELECTED_TAB)?.let { name ->
+                selectedTab = runCatching { AppTab.valueOf(name) }.getOrDefault(AppTab.HOME)
+            }
+            savedInstanceState.getString(KEY_SELECTED_MODE)?.let { name ->
+                selectedMode = runCatching { RecordingMode.valueOf(name) }.getOrDefault(RecordingMode.VOICE_AND_KISS)
+            }
+            showCalibration = savedInstanceState.getBoolean(KEY_SHOW_CALIBRATION, false)
+        }
+
         val recovered = store.recoverAndReload()
         if (recovered > 0) {
             homeBannerMessage = resources.getQuantityString(
@@ -144,6 +156,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             KissCounterTheme {
                 val cozyHaptics = rememberCozyHaptics(enabled = hapticsEnabledState)
+                val reducedMotion = rememberReducedMotion()
                 val liveState by RecordingService.state.collectAsState()
                 val recordings by store.recordings.collectAsState()
                 val personalRecord by personalModelStore.record.collectAsState()
@@ -168,7 +181,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                CompositionLocalProvider(LocalCozyHaptics provides cozyHaptics) {
+                CompositionLocalProvider(
+                    LocalCozyHaptics provides cozyHaptics,
+                    LocalReducedMotion provides reducedMotion
+                ) {
                     if (showCalibration) {
                         CalibrationScreen(
                             state = calibrationState,
@@ -271,6 +287,7 @@ class MainActivity : ComponentActivity() {
                                         todayKisses = todayKissesState,
                                         recordingsCount = recordings.size,
                                         hasAudioPermission = hasAudioPermission,
+                                        permissionPermanentlyDenied = permissionPermanentlyDenied,
                                         bannerMessage = homeBannerMessage,
                                         onDismissBanner = {
                                             homeBannerMessage = null
@@ -406,6 +423,13 @@ class MainActivity : ComponentActivity() {
         refreshPrefsState()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_SELECTED_TAB, selectedTab.name)
+        outState.putString(KEY_SELECTED_MODE, selectedMode.name)
+        outState.putBoolean(KEY_SHOW_CALIBRATION, showCalibration)
+    }
+
     override fun onStop() {
         super.onStop()
         if (::calibrationSession.isInitialized) {
@@ -530,5 +554,11 @@ class MainActivity : ComponentActivity() {
             Uri.fromParts("package", packageName, null)
         )
         startActivity(intent)
+    }
+
+    companion object {
+        private const val KEY_SELECTED_TAB = "selected_tab"
+        private const val KEY_SELECTED_MODE = "selected_mode"
+        private const val KEY_SHOW_CALIBRATION = "show_calibration"
     }
 }

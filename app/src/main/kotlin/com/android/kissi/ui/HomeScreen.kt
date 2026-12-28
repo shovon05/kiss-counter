@@ -53,7 +53,9 @@ import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.CozyModeSelector
 import com.android.kissi.ui.components.KissIcons
 import com.android.kissi.ui.components.LocalCozyHaptics
+import com.android.kissi.ui.components.LocalReducedMotion
 import com.android.kissi.ui.components.cozyPressScale
+import androidx.compose.ui.semantics.heading
 
 @Composable
 fun HomeScreen(
@@ -62,6 +64,7 @@ fun HomeScreen(
     todayKisses: Int,
     recordingsCount: Int,
     hasAudioPermission: Boolean,
+    permissionPermanentlyDenied: Boolean = false,
     bannerMessage: String?,
     onDismissBanner: () -> Unit,
     onModeSelected: (RecordingMode) -> Unit,
@@ -70,16 +73,21 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalCozyHaptics.current
+    val reducedMotion = LocalReducedMotion.current
     val recordInteraction = remember { MutableInteractionSource() }
-    val breathe by rememberInfiniteTransition(label = "recordBreathe").animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "breatheScale"
-    )
+    val breathe = if (reducedMotion) {
+        1f
+    } else {
+        rememberInfiniteTransition(label = "recordBreathe").animateFloat(
+            initialValue = 0.96f,
+            targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "breatheScale"
+        ).value
+    }
 
     Column(
         modifier = modifier
@@ -99,7 +107,8 @@ fun HomeScreen(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { heading() }
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -159,10 +168,10 @@ fun HomeScreen(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val recordDescription = if (hasAudioPermission) {
-                stringResource(R.string.btn_record)
-            } else {
-                stringResource(R.string.btn_grant_permission)
+            val recordDescription = when {
+                permissionPermanentlyDenied -> stringResource(R.string.btn_open_app_settings)
+                hasAudioPermission -> stringResource(R.string.btn_record)
+                else -> stringResource(R.string.btn_grant_permission)
             }
             Box(
                 modifier = Modifier.size(216.dp),
@@ -217,10 +226,10 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (hasAudioPermission) {
-                                stringResource(R.string.btn_record)
-                            } else {
-                                stringResource(R.string.btn_allow_mic_short)
+                            text = when {
+                                permissionPermanentlyDenied -> stringResource(R.string.btn_open_app_settings_short)
+                                hasAudioPermission -> stringResource(R.string.btn_record)
+                                else -> stringResource(R.string.btn_allow_mic_short)
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
@@ -234,12 +243,11 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = if (!hasAudioPermission) {
-                    stringResource(R.string.permission_rationale)
-                } else if (selectedMode == RecordingMode.VOICE_AND_KISS) {
-                    stringResource(R.string.home_hint_kiss_mode)
-                } else {
-                    stringResource(R.string.home_hint_voice_mode)
+                text = when {
+                    permissionPermanentlyDenied -> stringResource(R.string.permission_permanently_denied_hint)
+                    !hasAudioPermission -> stringResource(R.string.permission_rationale)
+                    selectedMode == RecordingMode.VOICE_AND_KISS -> stringResource(R.string.home_hint_kiss_mode)
+                    else -> stringResource(R.string.home_hint_voice_mode)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
