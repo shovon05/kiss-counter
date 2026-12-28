@@ -344,6 +344,12 @@ class RecordingService : Service() {
                 )
             )
             finishedId = idToSave
+            if (prefs.noiseReductionEnabled) {
+                val targetId = idToSave
+                thread(start = true, isDaemon = true, name = "KissAutoDenoise") {
+                    runCatching { store.generateDenoisedCopy(targetId) }
+                }
+            }
         }
 
         _state.value = LiveRecordingState(
@@ -372,7 +378,14 @@ class RecordingService : Service() {
         }
         callbackAudioSource = source
         kissEngine = engine
+        activeKissEngine = engine
         resampler = Resampler48To16 { frame16k ->
+            val gain = detectorGainForSource(activeSourceName)
+            if (gain != 1f) {
+                for (i in frame16k.indices) {
+                    frame16k[i] = (frame16k[i] * gain).coerceIn(-1f, 1f)
+                }
+            }
             source.pushFrame(frame16k)
         }
         engine.start()
@@ -380,6 +393,7 @@ class RecordingService : Service() {
 
     private fun tearDownKissEngine() {
         kissEngine?.let {
+            if (activeKissEngine === it) activeKissEngine = null
             try {
                 it.stop()
             } catch (_: Throwable) {
@@ -388,6 +402,14 @@ class RecordingService : Service() {
         kissEngine = null
         callbackAudioSource = null
         resampler = null
+    }
+
+    private fun detectorGainForSource(sourceName: String): Float = when (sourceName) {
+        // Gentle boost on raw UNPROCESSED captures without pushing breath/speech into clipping.
+        // The original recorded WAV file is never modified.
+        "UNPROCESSED" -> 1.85f
+        "VOICE_RECOGNITION" -> 1.25f
+        else -> 1.0f
     }
 
     private fun onKissDetected(event: KissEvent) {
@@ -548,9 +570,9 @@ class RecordingService : Service() {
                 resampler?.process(buffer, read)
             }
 
-            // 3. Live scrolling waveform meter (throttled ~18 Hz for smooth, low-CPU UI)
+            // 3. Live scrolling waveform meter (responsive dB-scaled bars, ~18 Hz)
             val bar = WaveformMath.computeBarLevel(buffer, read)
-            smoothedLevel = smoothedLevel * 0.45f + bar * 0.55f
+            smoothedLevel = smoothedLevel * 0.25f + bar * 0.75f
             val now = System.currentTimeMillis()
             if (now - lastUiEmitMs >= UI_EMIT_INTERVAL_MS) {
                 lastUiEmitMs = now
@@ -742,8 +764,15 @@ class RecordingService : Service() {
         private const val CAPTURE_JOIN_TIMEOUT_MS = 1_500L
         private const val MAX_WAKELOCK_MS = 6L * 60L * 60L * 1000L // 6 hours safety cap
 
+        @Volatile
+        private var activeKissEngine: SimpleKissEngine? = null
+
         private val _state = MutableStateFlow(LiveRecordingState())
         val state: StateFlow<LiveRecordingState> = _state.asStateFlow()
+
+        fun updateSensitivity(value: Float) {
+            activeKissEngine?.setSensitivity(value)
+        }
 
         fun start(context: Context, mode: RecordingMode) {
             val intent = Intent(context, RecordingService::class.java).apply {

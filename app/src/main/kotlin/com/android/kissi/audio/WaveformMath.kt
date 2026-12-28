@@ -3,6 +3,7 @@ package com.android.kissi.audio
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.abs
+import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
@@ -11,10 +12,13 @@ import kotlin.math.sqrt
 object WaveformMath {
     private const val PCM_16_DIVISOR = 32768f
 
-    /** Computes a visually expressive normalized level in `[0f, 1f]` for a PCM-16 chunk. */
+    /**
+     * Computes a responsive, perceptually dB-mapped level in `[0.04f, 1f]` for a PCM-16 chunk.
+     * Quiet speech and soft kisses (around -40 to -24 dBFS on UNPROCESSED mics) move bars visibly.
+     */
     fun computeBarLevel(samples: ShortArray, count: Int = samples.size): Float {
         val limit = count.coerceIn(0, samples.size)
-        if (limit == 0) return 0f
+        if (limit == 0) return 0.04f
         var sumSq = 0.0
         var peak = 0
         for (i in 0 until limit) {
@@ -24,10 +28,17 @@ object WaveformMath {
             val n = s / PCM_16_DIVISOR
             sumSq += (n * n).toDouble()
         }
-        val rms = sqrt(sumSq / limit).toFloat()
-        val blended = rms * 1.9f + (peak / PCM_16_DIVISOR) * 0.35f
-        return blended.coerceIn(0.03f, 1f)
+        val rms = sqrt(sumSq / limit).toFloat().coerceAtLeast(1e-6f)
+        val peakNorm = (peak / PCM_16_DIVISOR).coerceAtLeast(1e-6f)
+        // Map -54 dBFS.. -6 dBFS onto 0..1 using perceptual loudness curve
+        val db = (20.0 * log10(maxOf(rms, peakNorm * 0.55f).toDouble())).toFloat()
+        val mapped = ((db - MIN_DB) / (MAX_DB - MIN_DB)).coerceIn(0f, 1f)
+        // Slight visual curve so normal voice sits comfortably mid-height while kisses pop
+        return (0.04f + mapped * mapped * 0.25f + mapped * 0.71f).coerceIn(0.04f, 1f)
     }
+
+    private const val MIN_DB = -54f
+    private const val MAX_DB = -6f
 
     /**
      * Extracts [barCount] normalized peak bars from a PCM-16 WAV file without loading

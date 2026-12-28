@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -38,13 +39,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.android.kissi.R
 import com.android.kissi.audio.RecordingMode
@@ -72,9 +73,9 @@ fun HomeScreen(
     val recordInteraction = remember { MutableInteractionSource() }
     val breathe by rememberInfiniteTransition(label = "recordBreathe").animateFloat(
         initialValue = 0.96f,
-        targetValue = 1.06f,
+        targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200),
+            animation = tween(durationMillis = 2400),
             repeatMode = RepeatMode.Reverse
         ),
         label = "breatheScale"
@@ -84,29 +85,38 @@ fun HomeScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-        Text(
-            text = stringResource(R.string.home_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
+        // Formal centered header
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = stringResource(R.string.home_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
 
         AnimatedVisibility(visible = bannerMessage != null) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 14.dp),
+                    .padding(top = 16.dp),
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.tertiaryContainer
             ) {
@@ -132,110 +142,116 @@ fun HomeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
+        // Symmetric single-line mode pill toggle
         CozyModeSelector(
             selectedMode = selectedMode,
             onModeSelected = onModeSelected,
             voiceOnlyLabel = stringResource(R.string.mode_voice_only),
-            voiceAndKissLabel = stringResource(R.string.mode_voice_and_kiss)
+            voiceAndKissLabel = stringResource(R.string.mode_voice_and_kiss_short)
         )
 
         Spacer(modifier = Modifier.weight(1f, fill = true))
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Plush central Record button with soft breathing halo
-        val recordDescription = if (hasAudioPermission) {
-            stringResource(R.string.btn_record)
-        } else {
-            stringResource(R.string.btn_grant_permission)
-        }
-        Box(
-            modifier = Modifier.size(216.dp),
-            contentAlignment = Alignment.Center
+        // Centered Record hero
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            val recordDescription = if (hasAudioPermission) {
+                stringResource(R.string.btn_record)
+            } else {
+                stringResource(R.string.btn_grant_permission)
+            }
             Box(
-                modifier = Modifier
-                    .size(204.dp)
-                    .scale(breathe)
-                    .background(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                                Color.Transparent
-                            )
-                        ),
-                        shape = CircleShape
-                    )
-            )
-
-            Surface(
-                modifier = Modifier
-                    .size(142.dp)
-                    .cozyPressScale(recordInteraction, pressedScale = 0.92f)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = recordInteraction,
-                        indication = null,
-                        role = Role.Button
-                    ) {
-                        haptics?.confirm()
-                        onStartRecording()
-                    }
-                    .semantics { contentDescription = recordDescription },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                tonalElevation = 4.dp
+                modifier = Modifier.size(216.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                Box(
+                    modifier = Modifier
+                        .size(204.dp)
+                        .scale(breathe)
+                        .background(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    Color.Transparent
+                                )
+                            ),
+                            shape = CircleShape
+                        )
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .size(144.dp)
+                        .cozyPressScale(recordInteraction, pressedScale = 0.92f)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = recordInteraction,
+                            indication = null,
+                            role = Role.Button
+                        ) {
+                            haptics?.confirm()
+                            onStartRecording()
+                        }
+                        .semantics { contentDescription = recordDescription },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    tonalElevation = 4.dp
                 ) {
-                    Icon(
-                        imageVector = if (selectedMode == RecordingMode.VOICE_AND_KISS) {
-                            KissIcons.Heart
-                        } else {
-                            KissIcons.Mic
-                        },
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(40.dp)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = if (hasAudioPermission) {
-                            stringResource(R.string.btn_record)
-                        } else {
-                            stringResource(R.string.btn_allow_mic_short)
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (selectedMode == RecordingMode.VOICE_AND_KISS) {
+                                KissIcons.Heart
+                            } else {
+                                KissIcons.Mic
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (hasAudioPermission) {
+                                stringResource(R.string.btn_record)
+                            } else {
+                                stringResource(R.string.btn_allow_mic_short)
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Text(
+                text = if (!hasAudioPermission) {
+                    stringResource(R.string.permission_rationale)
+                } else if (selectedMode == RecordingMode.VOICE_AND_KISS) {
+                    stringResource(R.string.home_hint_kiss_mode)
+                } else {
+                    stringResource(R.string.home_hint_voice_mode)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
         }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Text(
-            text = if (!hasAudioPermission) {
-                stringResource(R.string.permission_rationale)
-            } else if (selectedMode == RecordingMode.VOICE_AND_KISS) {
-                stringResource(R.string.home_hint_kiss_mode)
-            } else {
-                stringResource(R.string.home_hint_voice_mode)
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 16.dp)
-        )
 
         Spacer(modifier = Modifier.weight(1f, fill = true))
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Cozy quick stats card
+        // Formal 3-column symmetric summary card
         val cardInteraction = remember { MutableInteractionSource() }
         CozyCard(
             modifier = Modifier
@@ -252,43 +268,60 @@ fun HomeScreen(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = pluralStringResource(
-                            R.plurals.recordings_count,
-                            recordingsCount,
-                            recordingsCount
-                        ),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.home_stats_subtitle, todayKisses, totalKisses),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Icon(
-                        imageVector = KissIcons.Library,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier
-                            .padding(10.dp)
-                            .size(20.dp)
-                    )
-                }
+                StatColumn(
+                    value = recordingsCount.toString(),
+                    label = stringResource(R.string.stat_saved),
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalDivider(
+                    modifier = Modifier.height(36.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+                StatColumn(
+                    value = todayKisses.toString(),
+                    label = stringResource(R.string.stat_today),
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalDivider(
+                    modifier = Modifier.height(36.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+                StatColumn(
+                    value = totalKisses.toString(),
+                    label = stringResource(R.string.stat_total),
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(8.dp))
+@Composable
+private fun StatColumn(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.android.kissi.GiftMilestones
 import com.android.kissi.R
+import com.android.kissi.audio.MicProbeResult
 import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.KissIcons
 import com.android.kissi.ui.components.LocalCozyHaptics
@@ -55,10 +56,14 @@ fun SettingsScreen(
     loveNote: String,
     sensitivity: Float,
     hapticsEnabled: Boolean,
-    preferredAudioSource: String,
+    noiseReductionEnabled: Boolean,
+    preferStereoMic: Boolean,
+    micProbe: MicProbeResult,
     onSaveGift: (name: String, note: String) -> Unit,
     onSensitivityChanged: (Float) -> Unit,
     onHapticsToggled: (Boolean) -> Unit,
+    onNoiseReductionToggled: (Boolean) -> Unit,
+    onPreferStereoToggled: (Boolean) -> Unit,
     onResetCounts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -183,20 +188,83 @@ fun SettingsScreen(
 
         // Audio & Privacy
         SectionGroup(title = stringResource(R.string.settings_audio_section)) {
-            InfoRow(
-                title = stringResource(R.string.mic_choice_title),
-                subtitle = stringResource(R.string.mic_choice_subtitle, preferredAudioSource),
-                badge = stringResource(R.string.mic_auto)
-            )
+            if (micProbe.supportsStereoCapture) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.mic_choice_title),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Text(
+                            text = micProbe.statusSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    FilledTonalButton(
+                        onClick = {
+                            haptics?.softTap()
+                            onPreferStereoToggled(!preferStereoMic)
+                        },
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = if (preferStereoMic) {
+                                stringResource(R.string.mic_stereo)
+                            } else {
+                                stringResource(R.string.mic_auto)
+                            }
+                        )
+                    }
+                }
+            } else {
+                InfoRow(
+                    title = stringResource(R.string.mic_choice_title),
+                    subtitle = stringResource(R.string.mic_stereo_unavailable),
+                    badge = stringResource(R.string.mic_auto)
+                )
+            }
+            if (micProbe.physicalMics.isNotEmpty()) {
+                Text(
+                    text = micProbe.physicalMics.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 6.dp),
                 color = MaterialTheme.colorScheme.outlineVariant
             )
-            InfoRow(
-                title = stringResource(R.string.noise_reduction_title),
-                subtitle = stringResource(R.string.noise_reduction_subtitle),
-                badge = stringResource(R.string.off_label)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.noise_reduction_title),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Text(
+                        text = stringResource(R.string.noise_reduction_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = noiseReductionEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) haptics?.press() else haptics?.softTap()
+                        onNoiseReductionToggled(enabled)
+                    }
+                )
+            }
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 6.dp),
                 color = MaterialTheme.colorScheme.outlineVariant

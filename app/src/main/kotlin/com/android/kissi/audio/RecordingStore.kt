@@ -37,9 +37,28 @@ class RecordingStore private constructor(context: Context) {
 
     fun getAudioFile(metadata: RecordingMetadata): File = File(recordingsDir, metadata.fileName)
 
+    fun getDenoisedFile(metadata: RecordingMetadata): File? =
+        metadata.denoisedFileName?.takeIf { it.isNotBlank() }?.let { File(recordingsDir, it) }
+
     fun getTempFileForId(id: String): File = File(recordingsDir, "$id.wav.tmp")
 
     fun getFinalFileForId(id: String): File = File(recordingsDir, "$id.wav")
+
+    /**
+     * Generates a separate noise-reduced copy (`<id>_denoised.wav`) for [id] without
+     * ever modifying the original unprocessed recording.
+     */
+    fun generateDenoisedCopy(id: String): RecordingMetadata? {
+        val meta = _recordings.value.find { it.id == id } ?: return null
+        val original = getAudioFile(meta)
+        if (!original.exists()) return null
+        val denoisedName = "${meta.id}_denoised.wav"
+        val denoisedFile = File(recordingsDir, denoisedName)
+        NoiseReducer.reduceNoiseToCopy(original, denoisedFile)
+        val updated = meta.copy(denoisedFileName = denoisedName)
+        upsert(updated)
+        return updated
+    }
 
     fun nextDefaultTitle(mode: RecordingMode, createdAtMs: Long = System.currentTimeMillis()): String {
         val stamp = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(createdAtMs))
@@ -121,9 +140,10 @@ class RecordingStore private constructor(context: Context) {
 
             // 3. Pick up any untracked *.wav files on disk
             val trackedNames = kept.map { it.fileName }.toSet()
+            val trackedDenoised = kept.mapNotNull { it.denoisedFileName }.toSet()
             for (file in recordingsDir.listFiles().orEmpty()) {
                 if (!file.isFile || !file.name.endsWith(".wav")) continue
-                if (file.name in trackedNames) continue
+                if (file.name in trackedNames || file.name in trackedDenoised || file.name.endsWith("_denoised.wav")) continue
                 if (file.length() <= WavFileFormat.HEADER_SIZE_BYTES) continue
                 if (WavFileFormat.needsHeaderRepair(file)) {
                     WavFileFormat.patchHeader(
@@ -189,7 +209,9 @@ class RecordingStore private constructor(context: Context) {
             val target = _recordings.value.find { it.id == id }
             if (target != null) {
                 File(recordingsDir, target.fileName).delete()
+                target.denoisedFileName?.let { File(recordingsDir, it).delete() }
                 File(exportsDir, "${sanitizeExportBaseName(target.title)}.m4a").delete()
+                File(exportsDir, "${sanitizeExportBaseName(target.title)}_clean.m4a").delete()
             }
             val next = _recordings.value.filterNot { it.id == id }
             saveIndexLocked(next)
@@ -235,7 +257,8 @@ class RecordingStore private constructor(context: Context) {
                             mode = mode,
                             kissMarkers = markers,
                             audioSourceName = obj.optString("audioSourceName", "MIC"),
-                            sizeBytes = obj.optLong("sizeBytes", 0L)
+                            sizeBytes = obj.optLong("sizeBytes", 0L),
+                            denoisedFileName = obj.optString("denoisedFileName", "").takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -269,6 +292,7 @@ class RecordingStore private constructor(context: Context) {
                     .put("kissMarkers", markersArr)
                     .put("audioSourceName", item.audioSourceName)
                     .put("sizeBytes", item.sizeBytes)
+                    .put("denoisedFileName", item.denoisedFileName ?: "")
             )
         }
         val tmp = File(recordingsDir, "metadata.json.tmp")

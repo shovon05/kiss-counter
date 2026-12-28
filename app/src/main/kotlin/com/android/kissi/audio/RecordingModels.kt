@@ -30,9 +30,11 @@ data class RecordingMetadata(
     val mode: RecordingMode = RecordingMode.VOICE_AND_KISS,
     val kissMarkers: List<KissMarker> = emptyList(),
     val audioSourceName: String = "MIC",
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val denoisedFileName: String? = null
 ) {
     val kissCount: Int get() = kissMarkers.size
+    val hasDenoisedCopy: Boolean get() = !denoisedFileName.isNullOrBlank()
 
     companion object {
         const val DEFAULT_SAMPLE_RATE_HZ = 48_000
