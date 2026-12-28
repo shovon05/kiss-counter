@@ -82,8 +82,8 @@ fun formatFileSize(bytes: Long): String {
 fun sanitizeExportBaseName(rawTitle: String): String {
     val cleaned = rawTitle
         .trim()
-        .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]+"), "_")
-        .replace(Regex("\\s+"), "_")
+        .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}\\s]+"), "_")
+        .replace(Regex("_+"), "_")
         .trim('_', '.')
     return cleaned.ifEmpty { "kiss_recording" }.take(64)
 }
