@@ -405,10 +405,10 @@ class RecordingService : Service() {
     }
 
     private fun detectorGainForSource(sourceName: String): Float = when (sourceName) {
-        // Raw UNPROCESSED captures lack hardware AGC, so give the detector copy a gentle boost.
+        // Gentle boost on raw UNPROCESSED captures without pushing breath/speech into clipping.
         // The original recorded WAV file is never modified.
-        "UNPROCESSED" -> 2.8f
-        "VOICE_RECOGNITION" -> 1.5f
+        "UNPROCESSED" -> 1.85f
+        "VOICE_RECOGNITION" -> 1.25f
         else -> 1.0f
     }
 

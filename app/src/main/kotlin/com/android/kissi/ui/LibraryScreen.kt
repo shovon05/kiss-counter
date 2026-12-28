@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,6 +96,7 @@ fun LibraryScreen(
     var deleteTarget by remember { mutableStateOf<RecordingMetadata?>(null) }
     var shareTarget by remember { mutableStateOf<RecordingMetadata?>(null) }
     var playCleanCopy by remember { mutableStateOf(false) }
+    var scrubPreviewFraction by remember { mutableStateOf<Float?>(null) }
 
     fun releasePlayer() {
         player?.let {
@@ -138,6 +140,47 @@ fun LibraryScreen(
         }
     }
 
+    fun loadAndStartPlayer(
+        item: RecordingMetadata,
+        useClean: Boolean,
+        startPositionMs: Long,
+        autoPlay: Boolean
+    ) {
+        releasePlayer()
+        selectedId = item.id
+        val file = if (useClean) {
+            denoisedFileFor(item)?.takeIf { it.exists() } ?: audioFileFor(item)
+        } else {
+            audioFileFor(item)
+        }
+        if (!file.exists()) return
+        val mp = MediaPlayer()
+        try {
+            mp.setDataSource(file.absolutePath)
+            mp.setOnCompletionListener {
+                isPlaying = false
+                positionMs = 0L
+                runCatching { it.seekTo(0) }
+            }
+            mp.prepare()
+            val dur = mp.duration.toLong().coerceAtLeast(item.durationMs)
+            val safePos = startPositionMs.coerceIn(0L, dur)
+            if (safePos > 0L) {
+                runCatching { mp.seekTo(safePos.toInt()) }
+            }
+            playerDurationMs = dur
+            positionMs = safePos
+            player = mp
+            if (autoPlay) {
+                mp.start()
+                isPlaying = true
+            }
+        } catch (_: Throwable) {
+            mp.release()
+            releasePlayer()
+        }
+    }
+
     fun togglePlay(item: RecordingMetadata) {
         if (selectedId == item.id && player != null) {
             val mp = player ?: return
@@ -150,28 +193,41 @@ fun LibraryScreen(
             }
             return
         }
+        loadAndStartPlayer(
+            item = item,
+            useClean = playCleanCopy,
+            startPositionMs = 0L,
+            autoPlay = true
+        )
+    }
 
-        releasePlayer()
-        selectedId = item.id
-        val cleanFile = if (playCleanCopy) denoisedFileFor(item) else null
-        val file = cleanFile?.takeIf { it.exists() } ?: audioFileFor(item)
-        if (!file.exists()) return
-        val mp = MediaPlayer()
-        try {
-            mp.setDataSource(file.absolutePath)
-            mp.setOnCompletionListener {
-                isPlaying = false
-                positionMs = 0L
-                runCatching { it.seekTo(0) }
-            }
-            mp.prepare()
-            playerDurationMs = mp.duration.toLong().coerceAtLeast(item.durationMs)
-            mp.start()
-            player = mp
-            isPlaying = true
-        } catch (_: Throwable) {
-            mp.release()
-            releasePlayer()
+    fun switchSourceKeepingPosition(item: RecordingMetadata) {
+        val resumePos = runCatching { player?.currentPosition?.toLong() }.getOrNull() ?: positionMs
+        val wasPlaying = isPlaying
+        val nextUseClean = !playCleanCopy
+        playCleanCopy = nextUseClean
+        if (selectedId == item.id && player != null) {
+            loadAndStartPlayer(
+                item = item,
+                useClean = nextUseClean,
+                startPositionMs = resumePos,
+                autoPlay = wasPlaying
+            )
+        }
+    }
+
+    fun seekToMs(item: RecordingMetadata, targetMs: Long) {
+        val safeTarget = targetMs.coerceAtLeast(0L)
+        if (selectedId == item.id && player != null) {
+            runCatching { player?.seekTo(safeTarget.toInt()) }
+            positionMs = safeTarget
+        } else {
+            loadAndStartPlayer(
+                item = item,
+                useClean = playCleanCopy,
+                startPositionMs = safeTarget,
+                autoPlay = true
+            )
         }
     }
 
@@ -182,14 +238,7 @@ fun LibraryScreen(
             item.durationMs
         }
         val targetMs = (fraction.coerceIn(0f, 1f) * targetDuration.toFloat()).toLong()
-        if (selectedId == item.id && player != null) {
-            runCatching { player?.seekTo(targetMs.toInt()) }
-            positionMs = targetMs
-        } else {
-            togglePlay(item)
-            runCatching { player?.seekTo(targetMs.toInt()) }
-            positionMs = targetMs
-        }
+        seekToMs(item, targetMs)
     }
 
     Column(
@@ -276,6 +325,8 @@ fun LibraryScreen(
                                     releasePlayer()
                                     selectedId = null
                                 } else {
+                                    playCleanCopy = false
+                                    scrubPreviewFraction = null
                                     selectedId = item.id
                                 }
                             },
@@ -397,11 +448,15 @@ fun LibraryScreen(
                         AnimatedVisibility(visible = expanded) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Spacer(modifier = Modifier.height(4.dp))
+                                val displayPosMs = scrubPreviewFraction?.let { frac ->
+                                    (frac * totalDuration.toFloat()).toLong()
+                                } ?: positionMs
                                 PlaybackTimelineWithMarkers(
                                     waveformBars = waveformCache[item.id].orEmpty(),
                                     progressFraction = progress,
                                     durationMs = totalDuration,
                                     kissMarkers = item.kissMarkers,
+                                    onScrubPreview = { frac -> scrubPreviewFraction = frac },
                                     onSeekFraction = { frac ->
                                         haptics?.softTap()
                                         seekToFraction(item, frac)
@@ -412,9 +467,15 @@ fun LibraryScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = formatDuration(positionMs),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = formatDuration(displayPosMs),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = if (scrubPreviewFraction != null) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                     if (item.kissCount > 0) {
                                         Text(
@@ -425,9 +486,41 @@ fun LibraryScreen(
                                     }
                                     Text(
                                         text = formatDuration(totalDuration),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFeatureSettings = "tnum"
+                                        ),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+
+                                if (item.kissMarkers.isNotEmpty()) {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        items(item.kissMarkers) { marker ->
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        haptics?.softTap()
+                                                        // Slight pre-roll so user hears the full kiss
+                                                        seekToMs(item, (marker.timestampMs - 250L).coerceAtLeast(0L))
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = formatDuration(marker.timestampMs),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontFeatureSettings = "tnum"
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -442,9 +535,7 @@ fun LibraryScreen(
                                         FilledTonalButton(
                                             onClick = {
                                                 haptics?.softTap()
-                                                val switching = playCleanCopy
-                                                releasePlayer()
-                                                playCleanCopy = !switching
+                                                switchSourceKeepingPosition(item)
                                             },
                                             shape = CircleShape,
                                             modifier = Modifier.weight(1f)

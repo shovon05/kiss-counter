@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -232,70 +234,131 @@ fun PlaybackTimelineWithMarkers(
     durationMs: Long,
     kissMarkers: List<KissMarker>,
     onSeekFraction: (Float) -> Unit,
+    onScrubPreview: (Float?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val playedColor = MaterialTheme.colorScheme.primary
-    val unplayedColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val unplayedColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     val markerColor = MaterialTheme.colorScheme.tertiary
     val markerOutline = MaterialTheme.colorScheme.surfaceContainerLow
+    val thumbBorder = MaterialTheme.colorScheme.surfaceContainerLowest
+
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val thumbScale by animateFloatAsState(
+        targetValue = if (dragFraction != null) 1.32f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "seekThumbScale"
+    )
+
+    val displayedProgress = (dragFraction ?: progressFraction).coerceIn(0f, 1f)
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(74.dp)
             .pointerInput(durationMs) {
                 detectTapGestures { offset ->
-                    val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                    onSeekFraction(fraction)
+                    val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    onSeekFraction(frac)
                 }
             }
             .pointerInput(durationMs) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    val fraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                    onSeekFraction(fraction)
-                }
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        dragFraction = frac
+                        onScrubPreview(frac)
+                    },
+                    onDragEnd = {
+                        val finalFrac = dragFraction
+                        dragFraction = null
+                        onScrubPreview(null)
+                        if (finalFrac != null) {
+                            onSeekFraction(finalFrac)
+                        }
+                    },
+                    onDragCancel = {
+                        dragFraction = null
+                        onScrubPreview(null)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                        dragFraction = frac
+                        onScrubPreview(frac)
+                    }
+                )
             }
     ) {
-        val barCount = if (waveformBars.isNotEmpty()) waveformBars.size else 48
-        val barSlot = size.width / barCount.toFloat()
-        val barWidth = (barSlot * 0.52f).coerceAtLeast(2f)
-        val centerY = size.height * 0.46f
-        val maxHalfH = size.height * 0.32f
+        val horizontalPad = 12.dp.toPx()
+        val trackWidth = (size.width - horizontalPad * 2f).coerceAtLeast(1f)
+        val barCount = if (waveformBars.isNotEmpty()) waveformBars.size else 52
+        val barSlot = trackWidth / barCount.toFloat()
+        val barWidth = (barSlot * 0.54f).coerceAtLeast(2.5f)
+        val centerY = size.height * 0.42f
+        val maxHalfH = size.height * 0.27f
         val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
-        val safeProgress = progressFraction.coerceIn(0f, 1f)
+
+        // Subtle baseline track
+        val trackY = size.height * 0.42f
+        drawRoundRect(
+            color = unplayedColor.copy(alpha = 0.28f),
+            topLeft = Offset(horizontalPad, trackY - 2f),
+            size = Size(trackWidth, 4f),
+            cornerRadius = CornerRadius(2f, 2f)
+        )
 
         for (i in 0 until barCount) {
             val amp = waveformBars.getOrNull(i)?.coerceIn(0.08f, 1f) ?: 0.14f
-            val x = i * barSlot + (barSlot - barWidth) / 2f
+            val x = horizontalPad + i * barSlot + (barSlot - barWidth) / 2f
             val frac = i / barCount.toFloat()
-            val halfH = maxOf(3.5f, amp * maxHalfH)
+            val halfH = maxOf(4f, amp * maxHalfH)
             drawRoundRect(
-                color = if (frac <= safeProgress) playedColor else unplayedColor,
+                color = if (frac <= displayedProgress) playedColor else unplayedColor,
                 topLeft = Offset(x, centerY - halfH),
                 size = Size(barWidth, halfH * 2f),
                 cornerRadius = corner
             )
         }
 
-        // Playhead line
-        val playheadX = safeProgress * size.width
-        drawRoundRect(
-            color = playedColor,
-            topLeft = Offset(playheadX - 2f, size.height * 0.08f),
-            size = Size(4f, size.height * 0.76f),
-            cornerRadius = CornerRadius(2f, 2f)
-        )
-
-        // Kiss markers along bottom edge of timeline
+        // Kiss markers along bottom rail with subtle vertical tick
         if (durationMs > 0L) {
-            val markerY = size.height * 0.88f
+            val markerY = size.height * 0.87f
             for (marker in kissMarkers) {
                 val frac = (marker.timestampMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-                val mx = frac * size.width
-                drawCircle(color = markerOutline, radius = 8f, center = Offset(mx, markerY))
-                drawCircle(color = markerColor, radius = 5.5f, center = Offset(mx, markerY))
+                val mx = horizontalPad + frac * trackWidth
+                drawLine(
+                    color = markerColor.copy(alpha = 0.45f),
+                    start = Offset(mx, size.height * 0.68f),
+                    end = Offset(mx, markerY - 6f),
+                    strokeWidth = 2.5f
+                )
+                drawCircle(color = markerOutline, radius = 9.5f, center = Offset(mx, markerY))
+                drawCircle(color = markerColor, radius = 6.5f, center = Offset(mx, markerY))
             }
         }
+
+        // Prominent draggable playhead line + soft circular thumb knob
+        val playheadX = horizontalPad + displayedProgress * trackWidth
+        drawRoundRect(
+            color = playedColor,
+            topLeft = Offset(playheadX - 2.5f, size.height * 0.08f),
+            size = Size(5f, size.height * 0.66f),
+            cornerRadius = CornerRadius(2.5f, 2.5f)
+        )
+        val thumbRadius = 9.dp.toPx() * thumbScale
+        drawCircle(
+            color = thumbBorder,
+            radius = thumbRadius + 2.5.dp.toPx(),
+            center = Offset(playheadX, centerY)
+        )
+        drawCircle(
+            color = playedColor,
+            radius = thumbRadius,
+            center = Offset(playheadX, centerY)
+        )
     }
 }

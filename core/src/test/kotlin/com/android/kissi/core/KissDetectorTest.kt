@@ -191,4 +191,79 @@ class KissDetectorTest {
         assertEquals(0, strictCount)
         assertEquals(1, sensitiveCount)
     }
+
+    @Test
+    fun `rejects fricative breath noise like f or sh`() {
+        val detector = KissDetector(initialSensitivity = 0.8f).apply { start() }
+        val rnd = Random(77)
+
+        // Broadband high-frequency hiss (difference-filtered white noise -> ~4-8 kHz)
+        var prev = 0f
+        val fricativeFrames = (0 until 6).map {
+            FloatArray(frameSize) {
+                val n = (rnd.nextFloat() * 2f - 1f) * 0.25f
+                val hp = n - prev
+                prev = n
+                hp.coerceIn(-1f, 1f)
+            }
+        } + (0 until 10).map { silenceFrame(seed = it) }
+
+        assertEquals(0, feedFrames(detector, fricativeFrames).count { it.detected })
+    }
+
+    @Test
+    fun `rejects spoken fuk word with fricative vowel and plosive`() {
+        val detector = KissDetector(initialSensitivity = 0.8f).apply { start() }
+        val rnd = Random(99)
+
+        // "f" (broadband fricative, 80 ms)
+        var prev = 0f
+        val fFrames = (0 until 4).map {
+            FloatArray(frameSize) {
+                val n = (rnd.nextFloat() * 2f - 1f) * 0.22f
+                val hp = n - prev
+                prev = n
+                hp.coerceIn(-1f, 1f)
+            }
+        }
+        // "u" (voiced vowel 250 Hz + 500 Hz, 140 ms)
+        val uFrames = (0 until 7).map { frameIdx ->
+            FloatArray(frameSize) { i ->
+                val t = (frameIdx * frameSize + i) / sampleRate.toFloat()
+                (0.28f * sin(2.0 * PI * 250.0 * t) + 0.14f * sin(2.0 * PI * 500.0 * t)).toFloat()
+            }
+        }
+        // "k" (sharp kiss-band plosive right after vowel, 60 ms)
+        val kFrames = (0 until 3).map { kissFrame(it, totalFrames = 3, amplitude = 0.35f) }
+        val trail = (0 until 10).map { silenceFrame(seed = 200 + it) }
+
+        val detections = feedFrames(detector, fFrames + uFrames + kFrames + trail).count { it.detected }
+        assertEquals(0, detections)
+    }
+
+    @Test
+    fun `rejects laughter bursts containing voiced harmonics and breath`() {
+        val detector = KissDetector(initialSensitivity = 0.8f).apply { start() }
+        val rnd = Random(123)
+
+        val laughFrames = mutableListOf<FloatArray>()
+        repeat(3) { laughIdx ->
+            // Each "ha" combines strong voiced harmonics + aspirative breath noise
+            repeat(5) { f ->
+                laughFrames.add(
+                    FloatArray(frameSize) { i ->
+                        val t = ((laughIdx * 12 + f) * frameSize + i) / sampleRate.toFloat()
+                        val voice = 0.26f * sin(2.0 * PI * 280.0 * t).toFloat() +
+                            0.14f * sin(2.0 * PI * 560.0 * t).toFloat()
+                        val breath = (rnd.nextFloat() * 2f - 1f) * 0.12f
+                        (voice + breath).coerceIn(-1f, 1f)
+                    }
+                )
+            }
+            repeat(6) { s -> laughFrames.add(silenceFrame(seed = laughIdx * 30 + s)) }
+        }
+        repeat(10) { s -> laughFrames.add(silenceFrame(seed = 300 + s)) }
+
+        assertEquals(0, feedFrames(detector, laughFrames).count { it.detected })
+    }
 }

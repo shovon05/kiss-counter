@@ -58,6 +58,10 @@ class KissDetector(
     private var lastSilenceMs: Long = 0L
     private var inSilenceGap: Boolean = false
 
+    // Voiced-speech context tracking to reject plosives/fricatives in words ("fuk", laughter)
+    private var lastVoicedMs: Long = -10_000L
+    private var burstFollowedByVoice: Boolean = false
+
     // Recent confirmed/candidate onset timestamps for robotic periodicity rejection
     private val recentBurstOnsets = ArrayDeque<Long>(PERIODIC_HISTORY_SIZE)
 
@@ -91,6 +95,8 @@ class KissDetector(
         noiseFloor = INITIAL_NOISE_FLOOR
         refractoryUntilSilence = false
         inSilenceGap = false
+        lastVoicedMs = -10_000L
+        burstFollowedByVoice = false
         recentBurstOnsets.clear()
         state = DetectorState.INITIALIZED
     }
@@ -134,6 +140,15 @@ class KissDetector(
         val frameDurationMs = ((frame.size * 1000L) / sampleRateHz).coerceAtLeast(1L)
         val frameStartMs = elapsedMs
         elapsedMs += frameDurationMs
+
+        val isVoicedFrame = features.rms >= VOICED_MIN_RMS &&
+            features.voicedLowRatio >= VOICED_LOW_RATIO_THRESHOLD
+        if (isVoicedFrame) {
+            lastVoicedMs = elapsedMs
+            if (state == DetectorState.ANALYZING) {
+                burstFollowedByVoice = true
+            }
+        }
 
         // Handle COOLDOWN -> LISTENING transition once cooldown expires
         if (state == DetectorState.COOLDOWN) {
@@ -188,6 +203,7 @@ class KissDetector(
                     activeFrameCount = 1
                     confidenceSum = frameConfidence
                     maxConfidence = frameConfidence
+                    burstFollowedByVoice = false
                 } else {
                     updateNoiseFloor(features.rms)
                 }
@@ -265,10 +281,11 @@ class KissDetector(
         val meetsStability = activeFrameCount >= minConsecutiveFrames
         val meetsConfidence = aggregatedConfidence >= confidenceThreshold()
         val isPeriodic = checkAndRecordPeriodicity(onsetMs)
+        val attachedToVoice = (onsetMs - lastVoicedMs) in 0L..VOICED_CONTEXT_MS || burstFollowedByVoice
 
         resetBurstState()
 
-        return if (meetsDuration && meetsStability && meetsConfidence && !isPeriodic) {
+        return if (meetsDuration && meetsStability && meetsConfidence && !isPeriodic && !attachedToVoice) {
             // ANALYZING -> COOLDOWN (only transition that increments kiss count)
             state = DetectorState.COOLDOWN
             cooldownUntilMs = elapsedMs + cooldownMillis
@@ -303,6 +320,10 @@ class KissDetector(
             snr >= requiredSnr &&
             features.highFreqRatio >= MIN_CANDIDATE_HF_RATIO &&
             features.zeroCrossingRate >= MIN_CANDIDATE_ZCR &&
+            features.kissBandRatio >= MIN_KISS_BAND_RATIO &&
+            features.voicedLowRatio <= MAX_VOICED_LOW_RATIO &&
+            features.fricativeHighRatio <= MAX_FRICATIVE_HIGH_RATIO &&
+            features.spectralFlatness <= MAX_SPECTRAL_FLATNESS &&
             frameConfidence >= MIN_CANDIDATE_CONFIDENCE
     }
 
@@ -310,31 +331,22 @@ class KissDetector(
         val snrTarget = snrThreshold()
         val snrScore = ((snr - snrTarget * 0.6f) / (snrTarget * 1.8f)).coerceIn(0f, 1f)
 
-        // Lip-smack bursts have strong mid/high-frequency content (hfRatio ~ 0.45..1.65)
-        val hfScore = bandScore(
-            value = features.highFreqRatio,
-            lowStart = 0.25f,
-            idealLow = 0.50f,
-            idealHigh = 1.55f,
-            highEnd = 1.95f
-        )
+        // Lip-smack bursts concentrate energy in 1.4–4.3 kHz, with low voiced bass and low sibilance
+        val kissConcentration = (features.kissBandRatio -
+            features.voicedLowRatio * 0.75f -
+            features.fricativeHighRatio * 0.65f).coerceIn(0f, 1f)
+        val bandScore = ((kissConcentration - 0.15f) / 0.55f).coerceIn(0f, 1f)
 
-        // Kiss ZCR sits comfortably between low voiced vowels and harsh static
-        val zcrScore = bandScore(
-            value = features.zeroCrossingRate,
-            lowStart = 0.05f,
-            idealLow = 0.12f,
-            idealHigh = 0.52f,
-            highEnd = 0.80f
-        )
+        // Resonant lip-smacks are peaked (low flatness); fricatives ("f", "sh") & breath are flat
+        val tonalityScore = ((0.45f - features.spectralFlatness) / 0.35f).coerceIn(0f, 1f)
 
         // Impulsive bursts exhibit higher crest factor than sustained tones/noise
         val crestScore = ((features.crestFactor - 1.25f) / 2.25f).coerceIn(0f, 1f)
 
-        return (0.35f * snrScore +
-            0.30f * hfScore +
-            0.20f * zcrScore +
-            0.15f * crestScore).coerceIn(0f, 1f)
+        return (0.25f * snrScore +
+            0.35f * bandScore +
+            0.22f * tonalityScore +
+            0.18f * crestScore).coerceIn(0f, 1f)
     }
 
     private fun bandScore(
@@ -390,11 +402,12 @@ class KissDetector(
         activeFrameCount = 0
         confidenceSum = 0f
         maxConfidence = 0f
+        burstFollowedByVoice = false
     }
 
-    private fun confidenceThreshold(): Float = lerp(0.80f, 0.56f, sensitivity)
-    private fun snrThreshold(): Float = lerp(3.8f, 2.0f, sensitivity)
-    private fun minRmsThreshold(): Float = lerp(0.042f, 0.008f, sensitivity)
+    private fun confidenceThreshold(): Float = lerp(0.84f, 0.60f, sensitivity)
+    private fun snrThreshold(): Float = lerp(4.0f, 2.2f, sensitivity)
+    private fun minRmsThreshold(): Float = lerp(0.042f, 0.010f, sensitivity)
 
     private fun lerp(start: Float, end: Float, t: Float): Float = start + (end - start) * t
 
@@ -406,13 +419,22 @@ class KissDetector(
         const val DEFAULT_MIN_CONSECUTIVE_FRAMES = 2
         const val DEFAULT_SENSITIVITY = 0.5f
 
-        private const val INITIAL_NOISE_FLOOR = 0.005f
+        private const val INITIAL_NOISE_FLOOR = 0.006f
         private const val MIN_NOISE_FLOOR = 0.002f
         private const val MAX_NOISE_FLOOR = 0.12f
 
-        private const val MIN_CANDIDATE_HF_RATIO = 0.28f
-        private const val MIN_CANDIDATE_ZCR = 0.05f
-        private const val MIN_CANDIDATE_CONFIDENCE = 0.40f
+        private const val MIN_CANDIDATE_HF_RATIO = 0.30f
+        private const val MIN_CANDIDATE_ZCR = 0.06f
+        private const val MIN_CANDIDATE_CONFIDENCE = 0.45f
+
+        private const val MIN_KISS_BAND_RATIO = 0.36f
+        private const val MAX_VOICED_LOW_RATIO = 0.36f
+        private const val MAX_FRICATIVE_HIGH_RATIO = 0.40f
+        private const val MAX_SPECTRAL_FLATNESS = 0.40f
+
+        private const val VOICED_MIN_RMS = 0.012f
+        private const val VOICED_LOW_RATIO_THRESHOLD = 0.42f
+        private const val VOICED_CONTEXT_MS = 100L
 
         private const val PERIODIC_HISTORY_SIZE = 4
         private const val MAX_PERIODIC_INTERVAL_MS = 1200.0
