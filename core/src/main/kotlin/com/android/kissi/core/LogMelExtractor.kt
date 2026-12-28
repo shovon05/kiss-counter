@@ -112,15 +112,21 @@ class LogMelExtractor(
     }
 
     /**
-     * Subtracts the patch's mean log-energy so quiet distant kisses and louder close kisses
-     * share the same spectral shape distribution.
+     * Applies per-patch mean and variance normalization (CMVN) so quiet distant kisses
+     * and louder close kisses share the same spectral-temporal shape distribution.
      */
     fun normalizeDistance(patch: FloatArray): FloatArray {
         if (patch.isEmpty()) return patch
         var sum = 0.0
         for (v in patch) sum += v
-        val mean = (sum / patch.size).toFloat()
-        return FloatArray(patch.size) { i -> patch[i] - mean }
+        val mean = sum / patch.size
+        var varSum = 0.0
+        for (v in patch) {
+            val d = v - mean
+            varSum += d * d
+        }
+        val std = kotlin.math.sqrt(varSum / patch.size).let { if (it > 1e-4) it else 1.0 }
+        return FloatArray(patch.size) { i -> ((patch[i] - mean) / std).toFloat() }
     }
 
     private fun buildMelFilterbank(): Array<FloatArray> {

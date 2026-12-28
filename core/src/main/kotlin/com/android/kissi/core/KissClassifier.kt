@@ -40,8 +40,14 @@ class LogisticKissClassifier(
         val patch = if (perSampleNormalize) {
             var sum = 0.0
             for (v in logMelPatch) sum += v
-            val avg = (sum / logMelPatch.size).toFloat()
-            FloatArray(logMelPatch.size) { i -> logMelPatch[i] - avg }
+            val avg = sum / logMelPatch.size
+            var varSum = 0.0
+            for (v in logMelPatch) {
+                val d = v - avg
+                varSum += d * d
+            }
+            val s = kotlin.math.sqrt(varSum / logMelPatch.size).let { if (it > 1e-4) it else 1.0 }
+            FloatArray(logMelPatch.size) { i -> ((logMelPatch[i] - avg) / s).toFloat() }
         } else {
             logMelPatch
         }
