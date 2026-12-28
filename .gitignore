@@ -18,5 +18,12 @@ local.properties
 *.jks
 captures/
 
+# Phase 4 data & secrets (never commit raw downloaded audio or API keys)
+.env
+*.key
+tools/data/raw/
+tools/.venv/
+tools/__pycache__/
+
 # Logs
 *.log

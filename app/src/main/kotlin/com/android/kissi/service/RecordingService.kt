@@ -36,6 +36,8 @@ import com.android.kissi.audio.RecordingStore
 import com.android.kissi.audio.Resampler48To16
 import com.android.kissi.audio.WaveformMath
 import com.android.kissi.audio.WavRecorderWriter
+import com.android.kissi.core.AcousticFallbackClassifier
+import com.android.kissi.core.KissDetector
 import com.android.kissi.core.KissEvent
 import com.android.kissi.core.SimpleKissEngine
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -368,7 +370,11 @@ class RecordingService : Service() {
     private fun setupKissEngine() {
         tearDownKissEngine()
         val source = CallbackAudioInputSource()
-        val engine = SimpleKissEngine(source).apply {
+        val detector = KissDetector(
+            classifier = AcousticFallbackClassifier,
+            classifierThreshold = KissDetector.DEFAULT_CLASSIFIER_THRESHOLD
+        )
+        val engine = SimpleKissEngine(source, detector = detector).apply {
             setInitialCount(prefs.totalKisses)
             setSensitivity(prefs.sensitivity)
             setOnKissDetectedListener { event -> onKissDetected(event) }

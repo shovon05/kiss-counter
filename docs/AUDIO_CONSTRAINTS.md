@@ -12,8 +12,7 @@
 - Frames must be contiguous with no gaps or overlaps on the recorder writer path
 
 ## Source Rules
-- **Current (Phase 1)**: `:core` validates 16 kHz, mono, PCM-16, and live microphone source.
-- **Planned (Phase 4)**: File-backed audio sources will be permitted in `:core` for automated testing, benchmarking, and training/evaluation pipelines, while keeping sample-rate/channel/encoding validation enforced.
+- **Phase 4+**: `:core` validates 16 kHz, mono, and PCM-16; file-backed audio sources (`WavAudioInputSource`) are accepted by default for automated testing, evaluation, and training. Strict live-only validation remains available via `allowFileSource = false`.
 
 ## Error Handling
 - Invalid audio triggers immediate engine stop

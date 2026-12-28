@@ -67,8 +67,8 @@ class KissDetectorTest {
     }
 
     @Test
-    fun `detects valid kiss burst and enforces 500ms cooldown`() {
-        val detector = KissDetector()
+    fun `detects valid kiss burst and enforces 500ms cooldown when configured`() {
+        val detector = KissDetector(cooldownMillis = 500L, maxGapMs = 100L)
         detector.start()
 
         // First kiss: 5 frames (100 ms) + 7 trailing silence frames (140 ms > 100 ms gap)
@@ -145,8 +145,8 @@ class KissDetectorTest {
     }
 
     @Test
-    fun `rejects robotic periodic bursts at fixed intervals`() {
-        val detector = KissDetector()
+    fun `rejects robotic periodic bursts at fixed intervals when enabled`() {
+        val detector = KissDetector(rejectPeriodic = true)
         detector.start()
 
         var detectedCount = 0
@@ -162,8 +162,8 @@ class KissDetectorTest {
     }
 
     @Test
-    fun `merges brief gap under 100ms within single kiss event`() {
-        val detector = KissDetector()
+    fun `merges brief gap under 100ms within single kiss event when configured`() {
+        val detector = KissDetector(maxGapMs = 100L)
         detector.start()
 
         // 2 kiss frames (40 ms) + 2 silence frames (40 ms <= 100 ms gap) + 2 kiss frames (40 ms) + trailing silence

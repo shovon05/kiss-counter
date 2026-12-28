@@ -16,7 +16,7 @@ enum class AudioEncoding {
  * - Sample rate: 16,000 Hz
  * - Channels: Mono (1)
  * - Encoding: PCM 16-bit signed little-endian (normalized to [-1.0, 1.0] floats)
- * - Source: Live microphone only
+ * - Source: Live microphone in production, or file-backed sources for tests/training/eval
  * - Frame duration: 20–30 ms (320–480 samples at 16 kHz)
  */
 data class AudioFormatSpec(
@@ -33,9 +33,11 @@ data class AudioFormatSpec(
     /**
      * Validates this specification against `docs/AUDIO_CONSTRAINTS.md`.
      *
+     * @param allowFileSource When `true`, accepts non-live sources (e.g., WAV files) for
+     *   automated testing, evaluation, and training pipelines.
      * @return an [EngineError] describing the first violated constraint, or `null` if valid.
      */
-    fun validate(): EngineError? {
+    fun validate(allowFileSource: Boolean = true): EngineError? {
         if (sampleRateHz != REQUIRED_SAMPLE_RATE_HZ) {
             return EngineError(
                 code = ErrorCode.INVALID_AUDIO_FORMAT,
@@ -54,7 +56,7 @@ data class AudioFormatSpec(
                 message = "Unsupported audio encoding $encoding; expected PCM_16BIT."
             )
         }
-        if (!isLiveMicrophone) {
+        if (!allowFileSource && !isLiveMicrophone) {
             return EngineError(
                 code = ErrorCode.INVALID_AUDIO_FORMAT,
                 message = "Audio source must be a live microphone."

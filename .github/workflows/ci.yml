@@ -30,6 +30,9 @@ jobs:
       - name: Run core unit tests
         run: ./gradlew :core:test
 
+      - name: Run synthetic detector sanity evaluation
+        run: ./gradlew :core:runEval
+
       - name: Upload core test report
         if: always()
         uses: actions/upload-artifact@v4

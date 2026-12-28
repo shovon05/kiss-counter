@@ -34,7 +34,11 @@ class KissDetector(
     private val maxGapMs: Long = DEFAULT_MAX_GAP_MS,
     private val cooldownMillis: Long = DEFAULT_COOLDOWN_MS,
     private val minConsecutiveFrames: Int = DEFAULT_MIN_CONSECUTIVE_FRAMES,
-    initialSensitivity: Float = DEFAULT_SENSITIVITY
+    initialSensitivity: Float = DEFAULT_SENSITIVITY,
+    private val rejectPeriodic: Boolean = false,
+    private val classifier: KissClassifier? = null,
+    private val classifierThreshold: Float = DEFAULT_CLASSIFIER_THRESHOLD,
+    private val logMelExtractor: LogMelExtractor = LogMelExtractor()
 ) {
     private var state: DetectorState = DetectorState.INITIALIZED
     private var sensitivity: Float = initialSensitivity.coerceIn(0f, 1f)
@@ -51,6 +55,10 @@ class KissDetector(
     private var activeFrameCount: Int = 0
     private var confidenceSum: Float = 0f
     private var maxConfidence: Float = 0f
+    private var peakFeatures: AcousticFeatures? = null
+
+    // Rolling PCM window for Stage-2 log-mel spectrogram extraction
+    private val recentFrames = ArrayDeque<FloatArray>(logMelExtractor.numFrames)
 
     // Cooldown and long-audio refractory state
     private var cooldownUntilMs: Long = 0L
@@ -98,6 +106,7 @@ class KissDetector(
         lastVoicedMs = -10_000L
         burstFollowedByVoice = false
         recentBurstOnsets.clear()
+        recentFrames.clear()
         state = DetectorState.INITIALIZED
     }
 
@@ -140,6 +149,13 @@ class KissDetector(
         val frameDurationMs = ((frame.size * 1000L) / sampleRateHz).coerceAtLeast(1L)
         val frameStartMs = elapsedMs
         elapsedMs += frameDurationMs
+
+        if (classifier != null) {
+            if (recentFrames.size >= logMelExtractor.numFrames) {
+                recentFrames.removeFirst()
+            }
+            recentFrames.addLast(frame.copyOf())
+        }
 
         val isVoicedFrame = features.rms >= VOICED_MIN_RMS &&
             features.voicedLowRatio >= VOICED_LOW_RATIO_THRESHOLD
@@ -203,6 +219,7 @@ class KissDetector(
                     activeFrameCount = 1
                     confidenceSum = frameConfidence
                     maxConfidence = frameConfidence
+                    peakFeatures = features
                     burstFollowedByVoice = false
                 } else {
                     updateNoiseFloor(features.rms)
@@ -223,6 +240,7 @@ class KissDetector(
                     confidenceSum += frameConfidence
                     if (frameConfidence > maxConfidence) {
                         maxConfidence = frameConfidence
+                        peakFeatures = features
                     }
 
                     val currentSpanMs = lastActiveMs - burstStartMs
@@ -276,22 +294,48 @@ class KissDetector(
         val avgConfidence = if (activeFrameCount > 0) confidenceSum / activeFrameCount else 0f
         val aggregatedConfidence = (0.55f * maxConfidence + 0.45f * avgConfidence).coerceIn(0f, 1f)
         val onsetMs = burstStartMs
+        val bestFeatures = peakFeatures ?: features
 
         val meetsDuration = activeDurationMs in minDurationMs..maxDurationMs
         val meetsStability = activeFrameCount >= minConsecutiveFrames
-        val meetsConfidence = aggregatedConfidence >= confidenceThreshold()
-        val isPeriodic = checkAndRecordPeriodicity(onsetMs)
+        val meetsStage1Confidence = if (classifier != null) {
+            // Stage 1 is tuned for recall when a Stage-2 classifier confirms candidates
+            aggregatedConfidence >= (confidenceThreshold() * 0.72f)
+        } else {
+            aggregatedConfidence >= confidenceThreshold()
+        }
+        val isPeriodic = if (rejectPeriodic) checkAndRecordPeriodicity(onsetMs) else false
         val attachedToVoice = (onsetMs - lastVoicedMs) in 0L..VOICED_CONTEXT_MS || burstFollowedByVoice
+
+        val confirmedConfidence = if (
+            classifier != null &&
+            meetsDuration &&
+            meetsStability &&
+            meetsStage1Confidence &&
+            !isPeriodic &&
+            !attachedToVoice
+        ) {
+            val patch = logMelExtractor.extractPatch(recentFrames.toList())
+            classifier.predictKissProbability(patch, bestFeatures)
+        } else {
+            aggregatedConfidence
+        }
+        val confirmed = meetsDuration &&
+            meetsStability &&
+            meetsStage1Confidence &&
+            !isPeriodic &&
+            !attachedToVoice &&
+            (classifier == null || confirmedConfidence >= classifierThreshold)
 
         resetBurstState()
 
-        return if (meetsDuration && meetsStability && meetsConfidence && !isPeriodic && !attachedToVoice) {
+        return if (confirmed) {
             // ANALYZING -> COOLDOWN (only transition that increments kiss count)
             state = DetectorState.COOLDOWN
             cooldownUntilMs = elapsedMs + cooldownMillis
             DetectionResult(
                 detected = true,
-                confidence = aggregatedConfidence,
+                confidence = confirmedConfidence,
                 durationMillis = activeDurationMs,
                 state = state,
                 features = features
@@ -301,7 +345,7 @@ class KissDetector(
             state = DetectorState.LISTENING
             DetectionResult(
                 detected = false,
-                confidence = aggregatedConfidence,
+                confidence = confirmedConfidence,
                 durationMillis = activeDurationMs,
                 state = state,
                 features = features
@@ -315,16 +359,17 @@ class KissDetector(
         frameConfidence: Float
     ): Boolean {
         val minRms = minRmsThreshold()
-        val requiredSnr = snrThreshold() * 0.85f
-        return features.rms >= minRms &&
+        val recallScale = if (classifier != null) 0.80f else 1.0f
+        val requiredSnr = snrThreshold() * 0.85f * recallScale
+        return features.rms >= minRms * recallScale &&
             snr >= requiredSnr &&
-            features.highFreqRatio >= MIN_CANDIDATE_HF_RATIO &&
-            features.zeroCrossingRate >= MIN_CANDIDATE_ZCR &&
-            features.kissBandRatio >= MIN_KISS_BAND_RATIO &&
+            features.highFreqRatio >= MIN_CANDIDATE_HF_RATIO * recallScale &&
+            features.zeroCrossingRate >= MIN_CANDIDATE_ZCR * recallScale &&
+            features.kissBandRatio >= MIN_KISS_BAND_RATIO * recallScale &&
             features.voicedLowRatio <= MAX_VOICED_LOW_RATIO &&
             features.fricativeHighRatio <= MAX_FRICATIVE_HIGH_RATIO &&
             features.spectralFlatness <= MAX_SPECTRAL_FLATNESS &&
-            frameConfidence >= MIN_CANDIDATE_CONFIDENCE
+            frameConfidence >= MIN_CANDIDATE_CONFIDENCE * recallScale
     }
 
     private fun scoreFrame(features: AcousticFeatures, snr: Float): Float {
@@ -402,6 +447,7 @@ class KissDetector(
         activeFrameCount = 0
         confidenceSum = 0f
         maxConfidence = 0f
+        peakFeatures = null
         burstFollowedByVoice = false
     }
 
@@ -414,10 +460,11 @@ class KissDetector(
     companion object {
         const val DEFAULT_MIN_DURATION_MS = 40L
         const val DEFAULT_MAX_DURATION_MS = 300L
-        const val DEFAULT_MAX_GAP_MS = 100L
-        const val DEFAULT_COOLDOWN_MS = 500L
+        const val DEFAULT_MAX_GAP_MS = 60L
+        const val DEFAULT_COOLDOWN_MS = 150L
         const val DEFAULT_MIN_CONSECUTIVE_FRAMES = 2
         const val DEFAULT_SENSITIVITY = 0.5f
+        const val DEFAULT_CLASSIFIER_THRESHOLD = 0.55f
 
         private const val INITIAL_NOISE_FLOOR = 0.006f
         private const val MIN_NOISE_FLOOR = 0.002f
