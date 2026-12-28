@@ -392,9 +392,9 @@ class KissDetector(
         maxConfidence = 0f
     }
 
-    private fun confidenceThreshold(): Float = lerp(0.85f, 0.62f, sensitivity)
-    private fun snrThreshold(): Float = lerp(4.2f, 2.2f, sensitivity)
-    private fun minRmsThreshold(): Float = lerp(0.055f, 0.016f, sensitivity)
+    private fun confidenceThreshold(): Float = lerp(0.80f, 0.56f, sensitivity)
+    private fun snrThreshold(): Float = lerp(3.8f, 2.0f, sensitivity)
+    private fun minRmsThreshold(): Float = lerp(0.042f, 0.008f, sensitivity)
 
     private fun lerp(start: Float, end: Float, t: Float): Float = start + (end - start) * t
 
@@ -406,13 +406,13 @@ class KissDetector(
         const val DEFAULT_MIN_CONSECUTIVE_FRAMES = 2
         const val DEFAULT_SENSITIVITY = 0.5f
 
-        private const val INITIAL_NOISE_FLOOR = 0.008f
-        private const val MIN_NOISE_FLOOR = 0.004f
+        private const val INITIAL_NOISE_FLOOR = 0.005f
+        private const val MIN_NOISE_FLOOR = 0.002f
         private const val MAX_NOISE_FLOOR = 0.12f
 
-        private const val MIN_CANDIDATE_HF_RATIO = 0.30f
-        private const val MIN_CANDIDATE_ZCR = 0.06f
-        private const val MIN_CANDIDATE_CONFIDENCE = 0.45f
+        private const val MIN_CANDIDATE_HF_RATIO = 0.28f
+        private const val MIN_CANDIDATE_ZCR = 0.05f
+        private const val MIN_CANDIDATE_CONFIDENCE = 0.40f
 
         private const val PERIODIC_HISTORY_SIZE = 4
         private const val MAX_PERIODIC_INTERVAL_MS = 1200.0

@@ -72,11 +72,14 @@ import java.util.Locale
 fun LibraryScreen(
     recordings: List<RecordingMetadata>,
     audioFileFor: (RecordingMetadata) -> File,
+    denoisedFileFor: (RecordingMetadata) -> File?,
     exportingId: String?,
+    cleaningNoiseId: String?,
     onRename: (id: String, newTitle: String) -> Unit,
     onDelete: (id: String) -> Unit,
-    onShareWav: (RecordingMetadata) -> Unit,
-    onShareM4a: (RecordingMetadata) -> Unit,
+    onCleanNoise: (RecordingMetadata) -> Unit,
+    onShareWav: (RecordingMetadata, useClean: Boolean) -> Unit,
+    onShareM4a: (RecordingMetadata, useClean: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalCozyHaptics.current
@@ -91,6 +94,7 @@ fun LibraryScreen(
     var renameTarget by remember { mutableStateOf<RecordingMetadata?>(null) }
     var deleteTarget by remember { mutableStateOf<RecordingMetadata?>(null) }
     var shareTarget by remember { mutableStateOf<RecordingMetadata?>(null) }
+    var playCleanCopy by remember { mutableStateOf(false) }
 
     fun releasePlayer() {
         player?.let {
@@ -149,7 +153,8 @@ fun LibraryScreen(
 
         releasePlayer()
         selectedId = item.id
-        val file = audioFileFor(item)
+        val cleanFile = if (playCleanCopy) denoisedFileFor(item) else null
+        val file = cleanFile?.takeIf { it.exists() } ?: audioFileFor(item)
         if (!file.exists()) return
         val mp = MediaPlayer()
         try {
@@ -427,6 +432,56 @@ fun LibraryScreen(
 
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+                                // Noise-reduction copy control (always preserves original WAV)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (item.hasDenoisedCopy) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                haptics?.softTap()
+                                                val switching = playCleanCopy
+                                                releasePlayer()
+                                                playCleanCopy = !switching
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = if (playCleanCopy) {
+                                                    stringResource(R.string.noise_source_clean)
+                                                } else {
+                                                    stringResource(R.string.noise_source_original)
+                                                },
+                                                maxLines = 1
+                                            )
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = {
+                                                haptics?.press()
+                                                onCleanNoise(item)
+                                            },
+                                            enabled = cleaningNoiseId != item.id,
+                                            shape = CircleShape,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            if (cleaningNoiseId == item.id) {
+                                                CircularProgressIndicator(
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(stringResource(R.string.btn_cleaning_noise))
+                                            } else {
+                                                Text(stringResource(R.string.btn_clean_noise))
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceEvenly
@@ -572,7 +627,7 @@ fun LibraryScreen(
                         onClick = {
                             haptics?.press()
                             shareTarget = null
-                            onShareM4a(target)
+                            onShareM4a(target, false)
                         },
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth()
@@ -583,12 +638,25 @@ fun LibraryScreen(
                         onClick = {
                             haptics?.press()
                             shareTarget = null
-                            onShareWav(target)
+                            onShareWav(target, false)
                         },
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(stringResource(R.string.share_wav))
+                    }
+                    if (target.hasDenoisedCopy) {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics?.press()
+                                shareTarget = null
+                                onShareWav(target, true)
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("${stringResource(R.string.noise_cleaned_badge)} (WAV)")
+                        }
                     }
                 }
             },

@@ -17,14 +17,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -127,6 +132,7 @@ fun CozyModeSelector(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .height(48.dp)
                         .cozyPressScale(interactionSource, pressedScale = 0.96f)
                         .clip(CircleShape)
                         .background(bgColor)
@@ -134,22 +140,38 @@ fun CozyModeSelector(
                             interactionSource = interactionSource,
                             indication = null
                         ) {
+                            haptics?.softTap()
                             if (selectedMode != mode) {
-                                haptics?.softTap()
                                 onModeSelected(mode)
-                            } else {
-                                haptics?.softTap()
                             }
                         }
-                        .padding(vertical = 14.dp, horizontal = 10.dp),
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = fgColor
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (mode == RecordingMode.VOICE_AND_KISS) {
+                                KissIcons.Heart
+                            } else {
+                                KissIcons.Mic
+                            },
+                            contentDescription = null,
+                            tint = fgColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = fgColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

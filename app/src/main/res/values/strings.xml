@@ -7,6 +7,10 @@
     <string name="home_stats_subtitle">Today: %1$d kisses · Total jar: %2$d</string>
     <string name="mode_voice_only">Voice only</string>
     <string name="mode_voice_and_kiss">Voice + Kiss count</string>
+    <string name="mode_voice_and_kiss_short">Voice + Kiss</string>
+    <string name="stat_saved">Saved</string>
+    <string name="stat_today">Today</string>
+    <string name="stat_total">Total</string>
 
     <string name="nav_home">Record</string>
     <string name="nav_library">Library</string>
@@ -69,12 +73,20 @@
     <string name="model_subtitle">Personalized mode arrives in Phase 5</string>
     <string name="model_generic">Generic</string>
 
+    <string name="btn_clean_noise">Clean noise</string>
+    <string name="btn_cleaning_noise">Cleaning…</string>
+    <string name="noise_cleaned_badge">Noise-reduced copy</string>
+    <string name="noise_source_original">Original</string>
+    <string name="noise_source_clean">Cleaned</string>
+    <string name="noise_clean_failed">Could not create noise-reduced copy for this file.</string>
     <string name="mic_choice_title">Microphone</string>
-    <string name="mic_choice_subtitle">Prefers %1$s (multi-mic choice in Phase 3)</string>
-    <string name="mic_auto">Auto</string>
+    <string name="mic_choice_subtitle">%1$s</string>
+    <string name="mic_auto">Mono</string>
+    <string name="mic_stereo">Stereo</string>
+    <string name="mic_stereo_unavailable">Stereo not supported on this device — using mono.</string>
 
     <string name="noise_reduction_title">Noise Reduction</string>
-    <string name="noise_reduction_subtitle">Detector always hears raw audio (copy option in Phase 3)</string>
+    <string name="noise_reduction_subtitle">Off by default. Creates a separate cleaned copy; detector always uses raw audio.</string>
     <string name="off_label">Off</string>
 
     <string name="offline_title">Fully Offline</string>

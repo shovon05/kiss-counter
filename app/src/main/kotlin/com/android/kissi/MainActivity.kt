@@ -39,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.android.kissi.audio.AudioSourceSelector
 import com.android.kissi.audio.M4aExporter
+import com.android.kissi.audio.MicrophoneProbe
 import com.android.kissi.audio.RecordingMetadata
 import com.android.kissi.audio.RecordingMode
 import com.android.kissi.audio.RecordingStatus
@@ -77,6 +78,7 @@ class MainActivity : ComponentActivity() {
     private var showPermissionRationale by mutableStateOf(false)
     private var homeBannerMessage by mutableStateOf<String?>(null)
     private var exportingId by mutableStateOf<String?>(null)
+    private var cleaningNoiseId by mutableStateOf<String?>(null)
 
     private var totalKissesState by mutableStateOf(0)
     private var todayKissesState by mutableStateOf(0)
@@ -84,6 +86,8 @@ class MainActivity : ComponentActivity() {
     private var loveNoteState by mutableStateOf("")
     private var sensitivityState by mutableStateOf(GiftPreferences.DEFAULT_SENSITIVITY)
     private var hapticsEnabledState by mutableStateOf(true)
+    private var noiseReductionEnabledState by mutableStateOf(false)
+    private var preferStereoMicState by mutableStateOf(false)
     private var pendingStartAfterPermission = false
 
     private val notificationPermissionLauncher =
@@ -126,8 +130,7 @@ class MainActivity : ComponentActivity() {
         refreshPrefsState()
         hasAudioPermission = checkAudioPermission()
 
-        val preferredSourceName = AudioSourceSelector.candidates(this)
-            .firstOrNull()?.displayName ?: "MIC"
+        val micProbe = MicrophoneProbe.probe(this)
 
         setContent {
             KissCounterTheme {
@@ -242,11 +245,21 @@ class MainActivity : ComponentActivity() {
                                     AppTab.LIBRARY -> LibraryScreen(
                                         recordings = recordings,
                                         audioFileFor = { store.getAudioFile(it) },
+                                        denoisedFileFor = { store.getDenoisedFile(it) },
                                         exportingId = exportingId,
+                                        cleaningNoiseId = cleaningNoiseId,
                                         onRename = { id, newTitle -> store.rename(id, newTitle) },
                                         onDelete = { id -> store.delete(id) },
-                                        onShareWav = { meta -> shareFile(store.getAudioFile(meta), "audio/wav", meta.title) },
-                                        onShareM4a = { meta -> exportAndShareM4a(meta) }
+                                        onCleanNoise = { meta -> generateDenoisedCopy(meta) },
+                                        onShareWav = { meta, useClean ->
+                                            val target = if (useClean) {
+                                                store.getDenoisedFile(meta) ?: store.getAudioFile(meta)
+                                            } else {
+                                                store.getAudioFile(meta)
+                                            }
+                                            shareFile(target, "audio/wav", meta.title)
+                                        },
+                                        onShareM4a = { meta, useClean -> exportAndShareM4a(meta, useClean) }
                                     )
 
                                     AppTab.SETTINGS -> SettingsScreen(
@@ -255,7 +268,9 @@ class MainActivity : ComponentActivity() {
                                         loveNote = loveNoteState,
                                         sensitivity = sensitivityState,
                                         hapticsEnabled = hapticsEnabledState,
-                                        preferredAudioSource = preferredSourceName,
+                                        noiseReductionEnabled = noiseReductionEnabledState,
+                                        preferStereoMic = preferStereoMicState,
+                                        micProbe = micProbe,
                                         onSaveGift = { name, note ->
                                             prefs.recipientName = name
                                             prefs.loveNote = note
@@ -264,10 +279,19 @@ class MainActivity : ComponentActivity() {
                                         onSensitivityChanged = { value ->
                                             prefs.sensitivity = value
                                             sensitivityState = value
+                                            RecordingService.updateSensitivity(value)
                                         },
                                         onHapticsToggled = { enabled ->
                                             prefs.hapticsEnabled = enabled
                                             hapticsEnabledState = enabled
+                                        },
+                                        onNoiseReductionToggled = { enabled ->
+                                            prefs.noiseReductionEnabled = enabled
+                                            noiseReductionEnabledState = enabled
+                                        },
+                                        onPreferStereoToggled = { enabled ->
+                                            prefs.preferStereoMic = enabled
+                                            preferStereoMicState = enabled
                                         },
                                         onResetCounts = {
                                             prefs.resetAllCounts()
@@ -332,6 +356,8 @@ class MainActivity : ComponentActivity() {
         loveNoteState = prefs.loveNote
         sensitivityState = prefs.sensitivity
         hapticsEnabledState = prefs.hapticsEnabled
+        noiseReductionEnabledState = prefs.noiseReductionEnabled
+        preferStereoMicState = prefs.preferStereoMic
     }
 
     private fun handleStartRecordingTap() {
@@ -370,14 +396,38 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun exportAndShareM4a(meta: RecordingMetadata) {
-        val wavFile = store.getAudioFile(meta)
+    private fun generateDenoisedCopy(meta: RecordingMetadata) {
+        cleaningNoiseId = meta.id
+        thread(start = true, isDaemon = true, name = "KissNoiseReduce") {
+            val result = runCatching { store.generateDenoisedCopy(meta.id) }
+            runOnUiThread {
+                cleaningNoiseId = null
+                result
+                    .onSuccess { updated ->
+                        if (updated == null) {
+                            Toast.makeText(this, R.string.noise_clean_failed, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    .onFailure {
+                        Toast.makeText(this, R.string.noise_clean_failed, Toast.LENGTH_LONG).show()
+                    }
+            }
+        }
+    }
+
+    private fun exportAndShareM4a(meta: RecordingMetadata, useClean: Boolean) {
+        val wavFile = if (useClean) {
+            store.getDenoisedFile(meta)?.takeIf { it.exists() } ?: store.getAudioFile(meta)
+        } else {
+            store.getAudioFile(meta)
+        }
         if (!wavFile.exists()) {
             Toast.makeText(this, R.string.export_failed, Toast.LENGTH_SHORT).show()
             return
         }
         exportingId = meta.id
-        val exportFile = File(store.exportsDir, "${sanitizeExportBaseName(meta.title)}.m4a")
+        val suffix = if (useClean) "_clean" else ""
+        val exportFile = File(store.exportsDir, "${sanitizeExportBaseName(meta.title)}$suffix.m4a")
         thread(start = true, isDaemon = true, name = "KissM4aExport") {
             val result = runCatching { M4aExporter.exportToM4a(wavFile, exportFile) }
             runOnUiThread {
