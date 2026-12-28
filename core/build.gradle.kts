@@ -31,5 +31,5 @@ tasks.register<JavaExec>("runDemo") {
     group = "application"
     description = "Runs the CLI EngineDemo using MockAudioInputSource"
     classpath = sourceSets.main.get().runtimeClasspath
-    mainClass.set("com.shovon.kisscounter.core.EngineDemoKt")
+    mainClass.set("com.android.kissi.core.EngineDemoKt")
 }

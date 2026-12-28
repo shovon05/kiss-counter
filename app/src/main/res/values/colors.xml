@@ -1,16 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg_velvet">#140910</color>
-    <color name="surface_card">#22111B</color>
-    <color name="surface_stroke">#422035</color>
-    <color name="rose_primary">#FF4D79</color>
-    <color name="rose_glow">#4D2036</color>
-    <color name="rose_soft">#FF99B6</color>
-    <color name="gold_sparkle">#FFD166</color>
-    <color name="text_primary">#FFF0F5</color>
-    <color name="text_secondary">#CFA8B8</color>
-    <color name="status_listening">#34D399</color>
-    <color name="status_paused">#FBBF24</color>
-    <color name="status_error">#F87171</color>
     <color name="launcher_bg">#22111B</color>
 </resources>

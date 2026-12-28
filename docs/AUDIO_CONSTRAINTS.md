@@ -1,29 +1,19 @@
 # Audio Input Constraints
 
-## Supported Format
-- Sample rate: 16,000 Hz
-- Channels: Mono
-- Encoding: PCM 16-bit signed
-- Endianness: Little-endian
-- Source: Live microphone only
+> Note: Phase 1 preserves the existing 16 kHz live-microphone capture path while migrating to Compose. Phases 2–4 expand the Android recorder and `:core` engine as specified below.
 
----
+## Capture vs. Detection Formats
+- **Recorder capture (Phase 2+)**: 48,000 Hz PCM 16-bit signed little-endian. Prefer `UNPROCESSED` when supported, else `VOICE_RECOGNITION`, else `MIC`. Optional multi-channel/mic selection is exposed only when the device supports distinct hardware channels (Phase 3).
+- **Detector stream (`:core`)**: 16,000 Hz, mono, PCM 16-bit signed normalized to `[-1.0f, 1.0f]`. In recording mode, a single capture stream fans out to the WAV writer, waveform, and a resampled 16 kHz copy for the detector.
+- **Unprocessed detection input**: Noise reduction (Phase 3) produces a separate exported copy and is off by default; the detector always reads the unprocessed signal.
 
 ## Buffering
-- Frame duration: 20–30 ms
-- Frames must be contiguous
-- No gaps or overlaps
+- Detection frame duration: 20–30 ms (default 20 ms / 320 samples at 16 kHz)
+- Frames must be contiguous with no gaps or overlaps on the recorder writer path
 
----
-
-## Rejection Rules
-The engine must reject audio if:
-- Sample rate ≠ 16 kHz
-- Channels ≠ mono
-- Encoding ≠ PCM 16-bit
-- Source is not live microphone
-
----
+## Source Rules
+- **Current (Phase 1)**: `:core` validates 16 kHz, mono, PCM-16, and live microphone source.
+- **Planned (Phase 4)**: File-backed audio sources will be permitted in `:core` for automated testing, benchmarking, and training/evaluation pipelines, while keeping sample-rate/channel/encoding validation enforced.
 
 ## Error Handling
 - Invalid audio triggers immediate engine stop
