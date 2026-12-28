@@ -1,6 +1,6 @@
 # Audio Input Constraints
 
-> Note: Phase 1 preserves the existing 16 kHz live-microphone capture path while migrating to Compose. Phases 2–4 expand the Android recorder and `:core` engine as specified below.
+> Note: Phase 2 implements 48 kHz mono foreground capture fanning out to the WAV writer, live waveform, and an anti-aliased 16 kHz detector copy. Phases 3–4 add multi-mic selection, noise-reduction copies, and file-backed `:core` sources.
 
 ## Capture vs. Detection Formats
 - **Recorder capture (Phase 2+)**: 48,000 Hz PCM 16-bit signed little-endian. Prefer `UNPROCESSED` when supported, else `VOICE_RECOGNITION`, else `MIC`. Optional multi-channel/mic selection is exposed only when the device supports distinct hardware channels (Phase 3).

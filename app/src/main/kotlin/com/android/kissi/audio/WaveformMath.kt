@@ -1,0 +1,89 @@
+package com.android.kissi.audio
+
+import java.io.File
+import java.io.RandomAccessFile
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * Pure JVM waveform amplitude calculation for live meters and library timelines.
+ */
+object WaveformMath {
+    private const val PCM_16_DIVISOR = 32768f
+
+    /** Computes a visually expressive normalized level in `[0f, 1f]` for a PCM-16 chunk. */
+    fun computeBarLevel(samples: ShortArray, count: Int = samples.size): Float {
+        val limit = count.coerceIn(0, samples.size)
+        if (limit == 0) return 0f
+        var sumSq = 0.0
+        var peak = 0
+        for (i in 0 until limit) {
+            val s = samples[i].toInt()
+            val mag = abs(s)
+            if (mag > peak) peak = mag
+            val n = s / PCM_16_DIVISOR
+            sumSq += (n * n).toDouble()
+        }
+        val rms = sqrt(sumSq / limit).toFloat()
+        val blended = rms * 1.9f + (peak / PCM_16_DIVISOR) * 0.35f
+        return blended.coerceIn(0.03f, 1f)
+    }
+
+    /**
+     * Extracts [barCount] normalized peak bars from a PCM-16 WAV file without loading
+     * the whole recording into memory.
+     */
+    fun extractWaveformBars(file: File, barCount: Int = 72): List<Float> {
+        if (barCount <= 0 || !file.exists()) return emptyList()
+        val format = WavFileFormat.readFormat(file) ?: return emptyList()
+        val totalSamples = format.dataSizeBytes / 2L
+        if (totalSamples <= 0L) return emptyList()
+
+        val bars = FloatArray(barCount)
+        val readBuffer = ByteArray(4096)
+        return try {
+            RandomAccessFile(file, "r").use { raf ->
+                val samplesPerBar = maxOf(1L, totalSamples / barCount)
+                for (barIdx in 0 until barCount) {
+                    val startSample = barIdx * samplesPerBar
+                    if (startSample >= totalSamples) break
+                    val remaining = totalSamples - startSample
+                    val windowSamples = minOf(samplesPerBar, remaining)
+                    // Stride inside long bars so loading 30-min WAV waveforms stays instant
+                    val stride = maxOf(1L, windowSamples / 256L)
+                    var maxAmp = 0f
+
+                    if (stride == 1L && windowSamples * 2L <= readBuffer.size) {
+                        val byteLen = (windowSamples * 2L).toInt()
+                        raf.seek(WavFileFormat.HEADER_SIZE_BYTES + startSample * 2L)
+                        raf.readFully(readBuffer, 0, byteLen)
+                        var j = 0
+                        while (j + 1 < byteLen) {
+                            val s = (readBuffer[j].toInt() and 0xFF) or
+                                (readBuffer[j + 1].toInt() shl 8)
+                            val amp = abs(s.toShort().toInt()) / PCM_16_DIVISOR
+                            if (amp > maxAmp) maxAmp = amp
+                            j += 2
+                        }
+                    } else {
+                        var offset = 0L
+                        val samplePair = ByteArray(2)
+                        while (offset < windowSamples) {
+                            raf.seek(WavFileFormat.HEADER_SIZE_BYTES + (startSample + offset) * 2L)
+                            raf.readFully(samplePair, 0, 2)
+                            val s = (samplePair[0].toInt() and 0xFF) or
+                                (samplePair[1].toInt() shl 8)
+                            val amp = abs(s.toShort().toInt()) / PCM_16_DIVISOR
+                            if (amp > maxAmp) maxAmp = amp
+                            offset += stride
+                        }
+                    }
+                    bars[barIdx] = maxAmp.coerceIn(0.05f, 1f)
+                }
+            }
+            bars.toList()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+}

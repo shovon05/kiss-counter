@@ -1,0 +1,279 @@
+package com.android.kissi.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.android.kissi.audio.KissMarker
+import com.android.kissi.audio.RecordingMode
+
+/**
+ * Adds a gentle squishy spring scale whenever the control is pressed, making
+ * taps feel soft, plush, and cozy.
+ */
+fun Modifier.cozyPressScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.95f
+): Modifier = composed {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "cozyPressScale"
+    )
+    this.scale(scale)
+}
+
+@Composable
+fun CozyCard(
+    modifier: Modifier = Modifier,
+    contentPadding: Dp = 20.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(30.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 1.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun CozyModeSelector(
+    selectedMode: RecordingMode,
+    onModeSelected: (RecordingMode) -> Unit,
+    voiceOnlyLabel: String,
+    voiceAndKissLabel: String,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalCozyHaptics.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier.padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf(
+                RecordingMode.VOICE_ONLY to voiceOnlyLabel,
+                RecordingMode.VOICE_AND_KISS to voiceAndKissLabel
+            ).forEach { (mode, label) ->
+                val selected = mode == selectedMode
+                val interactionSource = remember { MutableInteractionSource() }
+                val bgColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    label = "modeBg"
+                )
+                val fgColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    label = "modeFg"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .cozyPressScale(interactionSource, pressedScale = 0.96f)
+                        .clip(CircleShape)
+                        .background(bgColor)
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null
+                        ) {
+                            if (selectedMode != mode) {
+                                haptics?.softTap()
+                                onModeSelected(mode)
+                            } else {
+                                haptics?.softTap()
+                            }
+                        }
+                        .padding(vertical = 14.dp, horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        color = fgColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LiveWaveformView(
+    bars: List<Float>,
+    modifier: Modifier = Modifier,
+    maxBars: Int = 64
+) {
+    val activeColor = MaterialTheme.colorScheme.primary
+    val idleColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(112.dp)
+    ) {
+        val barSlot = size.width / maxBars.toFloat()
+        val barWidth = (barSlot * 0.56f).coerceAtLeast(2.5f)
+        val centerY = size.height / 2f
+        val maxHalfHeight = size.height * 0.44f
+        val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+
+        val visible = if (bars.size > maxBars) bars.takeLast(maxBars) else bars
+        val padCount = maxBars - visible.size
+
+        for (i in 0 until maxBars) {
+            val x = i * barSlot + (barSlot - barWidth) / 2f
+            if (i < padCount) {
+                val h = 6f
+                drawRoundRect(
+                    color = idleColor,
+                    topLeft = Offset(x, centerY - h / 2f),
+                    size = Size(barWidth, h),
+                    cornerRadius = corner
+                )
+            } else {
+                val amp = visible[i - padCount].coerceIn(0.05f, 1f)
+                val halfH = maxOf(4f, amp * maxHalfHeight)
+                drawRoundRect(
+                    color = activeColor.copy(alpha = 0.4f + amp * 0.6f),
+                    topLeft = Offset(x, centerY - halfH),
+                    size = Size(barWidth, halfH * 2f),
+                    cornerRadius = corner
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaybackTimelineWithMarkers(
+    waveformBars: List<Float>,
+    progressFraction: Float,
+    durationMs: Long,
+    kissMarkers: List<KissMarker>,
+    onSeekFraction: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val playedColor = MaterialTheme.colorScheme.primary
+    val unplayedColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val markerColor = MaterialTheme.colorScheme.tertiary
+    val markerOutline = MaterialTheme.colorScheme.surfaceContainerLow
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(64.dp)
+            .pointerInput(durationMs) {
+                detectTapGestures { offset ->
+                    val fraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    onSeekFraction(fraction)
+                }
+            }
+            .pointerInput(durationMs) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    val fraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                    onSeekFraction(fraction)
+                }
+            }
+    ) {
+        val barCount = if (waveformBars.isNotEmpty()) waveformBars.size else 48
+        val barSlot = size.width / barCount.toFloat()
+        val barWidth = (barSlot * 0.52f).coerceAtLeast(2f)
+        val centerY = size.height * 0.46f
+        val maxHalfH = size.height * 0.32f
+        val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val safeProgress = progressFraction.coerceIn(0f, 1f)
+
+        for (i in 0 until barCount) {
+            val amp = waveformBars.getOrNull(i)?.coerceIn(0.08f, 1f) ?: 0.14f
+            val x = i * barSlot + (barSlot - barWidth) / 2f
+            val frac = i / barCount.toFloat()
+            val halfH = maxOf(3.5f, amp * maxHalfH)
+            drawRoundRect(
+                color = if (frac <= safeProgress) playedColor else unplayedColor,
+                topLeft = Offset(x, centerY - halfH),
+                size = Size(barWidth, halfH * 2f),
+                cornerRadius = corner
+            )
+        }
+
+        // Playhead line
+        val playheadX = safeProgress * size.width
+        drawRoundRect(
+            color = playedColor,
+            topLeft = Offset(playheadX - 2f, size.height * 0.08f),
+            size = Size(4f, size.height * 0.76f),
+            cornerRadius = CornerRadius(2f, 2f)
+        )
+
+        // Kiss markers along bottom edge of timeline
+        if (durationMs > 0L) {
+            val markerY = size.height * 0.88f
+            for (marker in kissMarkers) {
+                val frac = (marker.timestampMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val mx = frac * size.width
+                drawCircle(color = markerOutline, radius = 8f, center = Offset(mx, markerY))
+                drawCircle(color = markerColor, radius = 5.5f, center = Offset(mx, markerY))
+            }
+        }
+    }
+}
