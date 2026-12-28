@@ -1,6 +1,5 @@
 package com.android.kissi.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,20 +11,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -35,6 +31,7 @@ import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,34 +42,43 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.android.kissi.GiftMilestones
 import com.android.kissi.R
+import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.KissIcons
+import com.android.kissi.ui.components.LocalCozyHaptics
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    state: KissCounterUiState,
-    onBack: () -> Unit,
+    totalKisses: Int,
+    recipientName: String,
+    loveNote: String,
+    sensitivity: Float,
+    hapticsEnabled: Boolean,
+    preferredAudioSource: String,
     onSaveGift: (name: String, note: String) -> Unit,
     onSensitivityChanged: (Float) -> Unit,
     onHapticsToggled: (Boolean) -> Unit,
     onResetCounts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onBack)
+    val haptics = LocalCozyHaptics.current
 
-    var nameInput by remember(state.recipientName) { mutableStateOf(state.recipientName) }
-    var noteInput by remember(state.loveNote) { mutableStateOf(state.loveNote) }
+    var nameInput by remember(recipientName) { mutableStateOf(recipientName) }
+    var noteInput by remember(loveNote) { mutableStateOf(loveNote) }
     var showSavedHint by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
     val sliderState = rememberSliderState(
-        value = state.sensitivity,
+        value = sensitivity,
         steps = 19,
         trackRange = 0f..1f
     )
-    LaunchedEffect(state.sensitivity) {
-        if (sliderState.value != state.sensitivity) {
-            sliderState.value = state.sensitivity
+    var lastStep by remember { mutableIntStateOf((sensitivity * 20f).roundToInt()) }
+    LaunchedEffect(sensitivity) {
+        if (sliderState.value != sensitivity) {
+            sliderState.value = sensitivity
+            lastStep = (sensitivity * 20f).roundToInt()
         }
     }
 
@@ -84,219 +90,257 @@ fun SettingsScreen(
 
     val milestones = remember { GiftMilestones.allMilestones() }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.settings_title),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = KissIcons.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back)
-                        )
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            // Personalization (moved from main screen)
-            SectionCard(title = stringResource(R.string.settings_personalization_section)) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.settings_title),
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+
+        // Detection & Tactile Feel
+        SectionGroup(title = stringResource(R.string.settings_detection_section)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = stringResource(R.string.title_for_recipient, state.recipientName),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    text = stringResource(R.string.sensitivity_label),
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    text = sensitivityLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
-                Text(
-                    text = state.loveNote,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = {
-                        nameInput = it.take(32)
-                        showSavedHint = false
-                    },
-                    label = { Text(stringResource(R.string.edit_name_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = noteInput,
-                    onValueChange = {
-                        noteInput = it.take(140)
-                        showSavedHint = false
-                    },
-                    label = { Text(stringResource(R.string.edit_note_hint)) },
-                    minLines = 2,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (showSavedHint) {
-                        Text(
-                            text = stringResource(R.string.saved),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            onSaveGift(nameInput, noteInput)
-                            showSavedHint = true
-                        }
-                    ) {
-                        Text(stringResource(R.string.save))
-                    }
-                }
             }
 
-            // Detection controls
-            SectionCard(title = stringResource(R.string.settings_detection_section)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Slider(
+                state = sliderState,
+                onValueChange = { value ->
+                    sliderState.value = value
+                    val step = (value * 20f).roundToInt()
+                    if (step != lastStep) {
+                        lastStep = step
+                        haptics?.softTap()
+                    }
+                    onSensitivityChanged(value)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 6.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.sensitivity_label),
+                        text = stringResource(R.string.haptics_title),
                         style = MaterialTheme.typography.bodyLarge
                     )
                     Text(
-                        text = sensitivityLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        text = stringResource(R.string.haptics_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-
-                Slider(
-                    state = sliderState,
-                    onValueChange = { value ->
-                        sliderState.value = value
-                        onSensitivityChanged(value)
-                    },
-                    modifier = Modifier.fillMaxWidth()
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = hapticsEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) haptics?.press()
+                        onHapticsToggled(enabled)
+                    }
                 )
+            }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 6.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
 
+            InfoRow(
+                title = stringResource(R.string.model_title),
+                subtitle = stringResource(R.string.model_subtitle),
+                badge = stringResource(R.string.model_generic)
+            )
+        }
+
+        // Audio & Privacy
+        SectionGroup(title = stringResource(R.string.settings_audio_section)) {
+            InfoRow(
+                title = stringResource(R.string.mic_choice_title),
+                subtitle = stringResource(R.string.mic_choice_subtitle, preferredAudioSource),
+                badge = stringResource(R.string.mic_auto)
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 6.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            InfoRow(
+                title = stringResource(R.string.noise_reduction_title),
+                subtitle = stringResource(R.string.noise_reduction_subtitle),
+                badge = stringResource(R.string.off_label)
+            )
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 6.dp),
+                color = MaterialTheme.colorScheme.outlineVariant
+            )
+            InfoRow(
+                title = stringResource(R.string.offline_title),
+                subtitle = stringResource(R.string.offline_subtitle),
+                badge = stringResource(R.string.offline_badge)
+            )
+        }
+
+        // Personalization (name & love note)
+        SectionGroup(title = stringResource(R.string.settings_personalization_section)) {
+            Text(
+                text = stringResource(R.string.title_for_recipient, recipientName),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = loveNote,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = {
+                    nameInput = it.take(32)
+                    showSavedHint = false
+                },
+                label = { Text(stringResource(R.string.edit_name_hint)) },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = noteInput,
+                onValueChange = {
+                    noteInput = it.take(140)
+                    showSavedHint = false
+                },
+                label = { Text(stringResource(R.string.edit_note_hint)) },
+                minLines = 2,
+                maxLines = 3,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showSavedHint) {
+                    Text(
+                        text = stringResource(R.string.saved),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+                FilledTonalButton(
+                    onClick = {
+                        haptics?.confirm()
+                        onSaveGift(nameInput, noteInput)
+                        showSavedHint = true
+                    },
+                    shape = CircleShape
+                ) {
+                    Text(stringResource(R.string.save))
+                }
+            }
+        }
+
+        // Milestones
+        SectionGroup(title = stringResource(R.string.settings_milestones_section)) {
+            milestones.forEachIndexed { index, (target, message) ->
+                val reached = totalKisses >= target
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.haptics_title),
-                            style = MaterialTheme.typography.bodyLarge
+                            text = "$target — $message",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (reached) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (reached) FontWeight.SemiBold else FontWeight.Normal
                         )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    if (reached) {
+                        Icon(
+                            imageVector = KissIcons.Check,
+                            contentDescription = stringResource(R.string.milestone_reached),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else {
                         Text(
-                            text = stringResource(R.string.haptics_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = stringResource(R.string.milestone_remaining, target - totalKisses),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Switch(
-                        checked = state.hapticsEnabled,
-                        onCheckedChange = onHapticsToggled
-                    )
+                }
+                if (index < milestones.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
-
-            // Milestones (moved from main screen)
-            SectionCard(title = stringResource(R.string.settings_milestones_section)) {
-                milestones.forEachIndexed { index, (target, message) ->
-                    val reached = state.totalKisses >= target
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "$target — $message",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (reached) {
-                                    MaterialTheme.colorScheme.onSurface
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                fontWeight = if (reached) FontWeight.SemiBold else FontWeight.Normal
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        if (reached) {
-                            Icon(
-                                imageVector = KissIcons.Check,
-                                contentDescription = stringResource(R.string.milestone_reached),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        } else {
-                            Text(
-                                text = stringResource(
-                                    R.string.milestone_remaining,
-                                    target - state.totalKisses
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    if (index < milestones.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            }
-
-            // Reset data
-            SectionCard(title = stringResource(R.string.settings_data_section)) {
-                OutlinedButton(
-                    onClick = { showResetDialog = true },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.btn_reset))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
         }
+
+        // Reset data
+        SectionGroup(title = stringResource(R.string.settings_data_section)) {
+            OutlinedButton(
+                onClick = {
+                    haptics?.softTap()
+                    showResetDialog = true
+                },
+                shape = CircleShape,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(stringResource(R.string.btn_reset))
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
     }
 
     if (showResetDialog) {
@@ -305,13 +349,19 @@ fun SettingsScreen(
             title = { Text(stringResource(R.string.reset_confirm_title)) },
             text = { Text(stringResource(R.string.reset_confirm_message)) },
             dismissButton = {
-                TextButton(onClick = { showResetDialog = false }) {
+                TextButton(
+                    onClick = {
+                        haptics?.softTap()
+                        showResetDialog = false
+                    }
+                ) {
                     Text(stringResource(R.string.cancel))
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
+                        haptics?.confirm()
                         showResetDialog = false
                         onResetCounts()
                     }
@@ -327,7 +377,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SectionCard(
+private fun SectionGroup(
     title: String,
     content: @Composable () -> Unit
 ) {
@@ -337,20 +387,50 @@ private fun SectionCard(
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 4.dp)
+            modifier = Modifier.padding(horizontal = 6.dp)
         )
+        CozyCard(contentPadding = 18.dp) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(
+    title: String,
+    subtitle: String,
+    badge: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 1.dp
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer
         ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                content()
-            }
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
         }
     }
 }
