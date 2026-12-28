@@ -70,8 +70,33 @@
     <string name="haptics_subtitle">Soft taps on buttons and heartbeat pulse on kisses</string>
 
     <string name="model_title">Detection Model</string>
-    <string name="model_subtitle">Personalized mode arrives in Phase 5</string>
     <string name="model_generic">Generic</string>
+    <string name="model_personalized">Personalized</string>
+    <string name="model_generic_only_hint">Generic mode is always available. Teach the app your own kisses offline anytime.</string>
+    <string name="model_setup_personal">Set up personalized model</string>
+    <string name="model_personal_summary">Last check: caught %1$d of %2$d kisses, %3$d false counts.</string>
+    <string name="model_delete_title">Delete personal model?</string>
+    <string name="model_delete_message">This removes your local personal model and switches back to Generic mode.</string>
+
+    <string name="calibration_title">Personalize model</string>
+    <string name="calibration_intro_title">Teach your kiss sound</string>
+    <string name="calibration_intro_body">Record a few short rounds at different distances so the app learns your voice and room.</string>
+    <string name="calibration_plan_kisses">5 rounds of 10 kisses (with short rests)</string>
+    <string name="calibration_plan_negatives">1 round of talking, laughing, tapping, and rustling</string>
+    <string name="calibration_plan_offline">Trains privately on your phone — works in airplane mode.</string>
+    <string name="calibration_start">Start calibration</string>
+    <string name="calibration_mark_kiss">Tap if a soft kiss was missed</string>
+    <string name="calibration_redo_round">Redo this round</string>
+    <string name="calibration_rest_title">Take a short breath</string>
+    <string name="calibration_start_next">Start next round now</string>
+    <string name="calibration_training_title">Training on your device</string>
+    <string name="calibration_result_title">Check complete</string>
+    <string name="calibration_result_subtitle">Tested on a held-out kiss round and part of your background round.</string>
+    <string name="calibration_caught_label">kisses caught</string>
+    <string name="calibration_false_label">false counts</string>
+    <string name="calibration_use_model">Use personalized model</string>
+    <string name="calibration_retrain">Retrain</string>
+    <string name="calibration_keep_generic">Keep Generic</string>
 
     <string name="btn_clean_noise">Clean noise</string>
     <string name="btn_cleaning_noise">Cleaning…</string>

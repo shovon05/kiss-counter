@@ -29,6 +29,7 @@ import com.android.kissi.audio.AudioSourceSelector
 import com.android.kissi.audio.CallbackAudioInputSource
 import com.android.kissi.audio.KissMarker
 import com.android.kissi.audio.LiveRecordingState
+import com.android.kissi.audio.PersonalModelStore
 import com.android.kissi.audio.RecordingMetadata
 import com.android.kissi.audio.RecordingMode
 import com.android.kissi.audio.RecordingStatus
@@ -370,9 +371,16 @@ class RecordingService : Service() {
     private fun setupKissEngine() {
         tearDownKissEngine()
         val source = CallbackAudioInputSource()
+        val personalRecord = if (prefs.usePersonalizedModel) {
+            PersonalModelStore.get(this).currentRecord()
+        } else {
+            null
+        }
+        val activeClassifier = personalRecord?.classifier ?: AcousticFallbackClassifier
+        val activeThreshold = personalRecord?.threshold ?: KissDetector.DEFAULT_CLASSIFIER_THRESHOLD
         val detector = KissDetector(
-            classifier = AcousticFallbackClassifier,
-            classifierThreshold = KissDetector.DEFAULT_CLASSIFIER_THRESHOLD
+            classifier = activeClassifier,
+            classifierThreshold = activeThreshold
         )
         val engine = SimpleKissEngine(source, detector = detector).apply {
             setInitialCount(prefs.totalKisses)
@@ -411,10 +419,10 @@ class RecordingService : Service() {
     }
 
     private fun detectorGainForSource(sourceName: String): Float = when (sourceName) {
-        // Gentle boost on raw UNPROCESSED captures without pushing breath/speech into clipping.
+        // Gentle boost on raw UNPROCESSED captures so distant kisses stay audible to the detector.
         // The original recorded WAV file is never modified.
-        "UNPROCESSED" -> 1.85f
-        "VOICE_RECOGNITION" -> 1.25f
+        "UNPROCESSED" -> 2.2f
+        "VOICE_RECOGNITION" -> 1.35f
         else -> 1.0f
     }
 

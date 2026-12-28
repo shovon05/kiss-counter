@@ -57,8 +57,9 @@ class KissDetector(
     private var maxConfidence: Float = 0f
     private var peakFeatures: AcousticFeatures? = null
 
-    // Rolling PCM window for Stage-2 log-mel spectrogram extraction
-    private val recentFrames = ArrayDeque<FloatArray>(logMelExtractor.numFrames)
+    // Rolling PCM window larger than patch size so we center on the burst peak even after trailing silence
+    private val contextCapacity = logMelExtractor.numFrames * 2
+    private val recentFrames = ArrayDeque<FloatArray>(contextCapacity)
 
     // Cooldown and long-audio refractory state
     private var cooldownUntilMs: Long = 0L
@@ -151,7 +152,7 @@ class KissDetector(
         elapsedMs += frameDurationMs
 
         if (classifier != null) {
-            if (recentFrames.size >= logMelExtractor.numFrames) {
+            if (recentFrames.size >= contextCapacity) {
                 recentFrames.removeFirst()
             }
             recentFrames.addLast(frame.copyOf())
@@ -296,16 +297,24 @@ class KissDetector(
         val onsetMs = burstStartMs
         val bestFeatures = peakFeatures ?: features
 
-        val meetsDuration = activeDurationMs in minDurationMs..maxDurationMs
-        val meetsStability = activeFrameCount >= minConsecutiveFrames
-        val meetsStage1Confidence = if (classifier != null) {
-            // Stage 1 is tuned for recall when a Stage-2 classifier confirms candidates
-            aggregatedConfidence >= (confidenceThreshold() * 0.72f)
+        val isPersonalizedMl = classifier != null && classifier !== AcousticFallbackClassifier
+        val meetsDuration = if (isPersonalizedMl) {
+            activeDurationMs in 20L..maxDurationMs
         } else {
-            aggregatedConfidence >= confidenceThreshold()
+            activeDurationMs in minDurationMs..maxDurationMs
+        }
+        val meetsStability = if (isPersonalizedMl) activeFrameCount >= 1 else activeFrameCount >= minConsecutiveFrames
+        val meetsStage1Confidence = when {
+            isPersonalizedMl -> aggregatedConfidence >= (confidenceThreshold() * 0.55f)
+            classifier != null -> aggregatedConfidence >= (confidenceThreshold() * 0.72f)
+            else -> aggregatedConfidence >= confidenceThreshold()
         }
         val isPeriodic = if (rejectPeriodic) checkAndRecordPeriodicity(onsetMs) else false
-        val attachedToVoice = (onsetMs - lastVoicedMs) in 0L..VOICED_CONTEXT_MS || burstFollowedByVoice
+        val attachedToVoice = if (isPersonalizedMl) {
+            false // Let the user's trained model decide kiss vs. speech context
+        } else {
+            (onsetMs - lastVoicedMs) in 0L..VOICED_CONTEXT_MS || burstFollowedByVoice
+        }
 
         val confirmedConfidence = if (
             classifier != null &&
@@ -315,7 +324,10 @@ class KissDetector(
             !isPeriodic &&
             !attachedToVoice
         ) {
-            val patch = logMelExtractor.extractPatch(recentFrames.toList())
+            // Center patch on the energy peak so inference matches CalibrationSession training alignment
+            val windowList = recentFrames.toList()
+            val searchStart = (windowList.size - logMelExtractor.numFrames - 6).coerceAtLeast(0)
+            val patch = logMelExtractor.extractPeakCenteredPatch(windowList, searchStart)
             classifier.predictKissProbability(patch, bestFeatures)
         } else {
             aggregatedConfidence
@@ -358,7 +370,15 @@ class KissDetector(
         snr: Float,
         frameConfidence: Float
     ): Boolean {
+        val isPersonalizedMl = classifier != null && classifier !== AcousticFallbackClassifier
         val minRms = minRmsThreshold()
+        if (isPersonalizedMl) {
+            // Recall-tuned Stage 1 so quiet/distant kisses always reach the personalized classifier
+            return features.rms >= minOf(0.0055f, minRms * 0.50f) &&
+                snr >= 1.65f &&
+                features.kissBandRatio >= 0.16f &&
+                features.voicedLowRatio <= 0.65f
+        }
         val recallScale = if (classifier != null) 0.80f else 1.0f
         val requiredSnr = snrThreshold() * 0.85f * recallScale
         return features.rms >= minRms * recallScale &&

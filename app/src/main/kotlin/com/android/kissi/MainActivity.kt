@@ -38,14 +38,17 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.android.kissi.audio.AudioSourceSelector
+import com.android.kissi.audio.CalibrationSession
 import com.android.kissi.audio.M4aExporter
 import com.android.kissi.audio.MicrophoneProbe
+import com.android.kissi.audio.PersonalModelStore
 import com.android.kissi.audio.RecordingMetadata
 import com.android.kissi.audio.RecordingMode
 import com.android.kissi.audio.RecordingStatus
 import com.android.kissi.audio.RecordingStore
 import com.android.kissi.audio.sanitizeExportBaseName
 import com.android.kissi.service.RecordingService
+import com.android.kissi.ui.CalibrationScreen
 import com.android.kissi.ui.HomeScreen
 import com.android.kissi.ui.LibraryScreen
 import com.android.kissi.ui.RecordingScreen
@@ -70,8 +73,11 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var prefs: GiftPreferences
     private lateinit var store: RecordingStore
+    private lateinit var personalModelStore: PersonalModelStore
+    private lateinit var calibrationSession: CalibrationSession
 
     private var selectedTab by mutableStateOf(AppTab.HOME)
+    private var showCalibration by mutableStateOf(false)
     private var selectedMode by mutableStateOf(RecordingMode.VOICE_AND_KISS)
     private var hasAudioPermission by mutableStateOf(false)
     private var permissionPermanentlyDenied by mutableStateOf(false)
@@ -88,6 +94,7 @@ class MainActivity : ComponentActivity() {
     private var hapticsEnabledState by mutableStateOf(true)
     private var noiseReductionEnabledState by mutableStateOf(false)
     private var preferStereoMicState by mutableStateOf(false)
+    private var usePersonalizedModelState by mutableStateOf(false)
     private var pendingStartAfterPermission = false
 
     private val notificationPermissionLauncher =
@@ -117,6 +124,8 @@ class MainActivity : ComponentActivity() {
 
         prefs = GiftPreferences(this)
         store = RecordingStore.get(this)
+        personalModelStore = PersonalModelStore.get(this)
+        calibrationSession = CalibrationSession(this)
 
         val recovered = store.recoverAndReload()
         if (recovered > 0) {
@@ -137,6 +146,8 @@ class MainActivity : ComponentActivity() {
                 val cozyHaptics = rememberCozyHaptics(enabled = hapticsEnabledState)
                 val liveState by RecordingService.state.collectAsState()
                 val recordings by store.recordings.collectAsState()
+                val personalRecord by personalModelStore.record.collectAsState()
+                val calibrationState by calibrationSession.state.collectAsState()
                 val isSessionActive = liveState.status == RecordingStatus.RECORDING ||
                     liveState.status == RecordingStatus.PAUSED
 
@@ -158,7 +169,35 @@ class MainActivity : ComponentActivity() {
                 }
 
                 CompositionLocalProvider(LocalCozyHaptics provides cozyHaptics) {
-                    Scaffold(
+                    if (showCalibration) {
+                        CalibrationScreen(
+                            state = calibrationState,
+                            rounds = calibrationSession.rounds,
+                            onBack = {
+                                calibrationSession.stopCapture()
+                                showCalibration = false
+                            },
+                            onStart = { calibrationSession.startCalibration() },
+                            onMarkManualKiss = { calibrationSession.markManualKiss() },
+                            onRedoRound = { calibrationSession.redoCurrentRound() },
+                            onSkipRest = { calibrationSession.startNextRound() },
+                            onAcceptModel = {
+                                calibrationState.trainingResult?.let { result ->
+                                    personalModelStore.save(result)
+                                    prefs.usePersonalizedModel = true
+                                    usePersonalizedModelState = true
+                                }
+                                calibrationSession.stopCapture()
+                                showCalibration = false
+                            },
+                            onKeepGeneric = {
+                                prefs.usePersonalizedModel = false
+                                usePersonalizedModelState = false
+                                calibrationSession.stopCapture()
+                                showCalibration = false
+                            }
+                        )
+                    } else Scaffold(
                         bottomBar = {
                             if (!isSessionActive) {
                                 NavigationBar {
@@ -270,6 +309,8 @@ class MainActivity : ComponentActivity() {
                                         hapticsEnabled = hapticsEnabledState,
                                         noiseReductionEnabled = noiseReductionEnabledState,
                                         preferStereoMic = preferStereoMicState,
+                                        usePersonalizedModel = usePersonalizedModelState,
+                                        personalModelRecord = personalRecord,
                                         micProbe = micProbe,
                                         onSaveGift = { name, note ->
                                             prefs.recipientName = name
@@ -292,6 +333,22 @@ class MainActivity : ComponentActivity() {
                                         onPreferStereoToggled = { enabled ->
                                             prefs.preferStereoMic = enabled
                                             preferStereoMicState = enabled
+                                        },
+                                        onModelModeChanged = { personalized ->
+                                            prefs.usePersonalizedModel = personalized && personalRecord != null
+                                            usePersonalizedModelState = prefs.usePersonalizedModel
+                                        },
+                                        onStartPersonalization = {
+                                            if (checkAudioPermission()) {
+                                                showCalibration = true
+                                            } else {
+                                                requestAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            }
+                                        },
+                                        onDeletePersonalModel = {
+                                            personalModelStore.delete()
+                                            prefs.usePersonalizedModel = false
+                                            usePersonalizedModelState = false
                                         },
                                         onResetCounts = {
                                             prefs.resetAllCounts()
@@ -349,6 +406,13 @@ class MainActivity : ComponentActivity() {
         refreshPrefsState()
     }
 
+    override fun onStop() {
+        super.onStop()
+        if (::calibrationSession.isInitialized) {
+            calibrationSession.stopCapture()
+        }
+    }
+
     private fun refreshPrefsState() {
         totalKissesState = prefs.totalKisses
         todayKissesState = prefs.getTodayKisses()
@@ -358,6 +422,7 @@ class MainActivity : ComponentActivity() {
         hapticsEnabledState = prefs.hapticsEnabled
         noiseReductionEnabledState = prefs.noiseReductionEnabled
         preferStereoMicState = prefs.preferStereoMic
+        usePersonalizedModelState = prefs.usePersonalizedModel && personalModelStore.currentRecord() != null
     }
 
     private fun handleStartRecordingTap() {
