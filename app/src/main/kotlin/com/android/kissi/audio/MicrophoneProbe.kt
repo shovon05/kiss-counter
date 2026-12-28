@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MicrophoneInfo
 import android.os.Build
+import androidx.annotation.RequiresApi
 import kotlin.math.abs
 
 enum class MicChannelOption {
@@ -93,6 +94,7 @@ object MicrophoneProbe {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.P)
     private fun formatMicInfo(index: Int, info: MicrophoneInfo): String {
         val direction = when (info.directionality) {
             MicrophoneInfo.DIRECTIONALITY_OMNI -> "Omni"
