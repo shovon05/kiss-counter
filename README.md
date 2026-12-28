@@ -20,7 +20,7 @@ A real-time, 100% on-device Android audio event counter that listens for kiss-li
 - **Interactive Heart Centerpiece**: Pulses gently with live microphone levels, bounces with a celebratory heartbeat animation, and releases floating hearts when a kiss is counted.
 - **Heartbeat Haptics & Milestones**: Optional lub-dub haptic feedback and sweet milestone messages (`1`, `5`, `10`, `25`, `50`, `100`, `250`, `500`, `1,000` kisses).
 - **Persistent Jar**: Saves total kisses, today's tally (auto-resets at midnight), sensitivity level, and haptic preference locally via `SharedPreferences`.
-- **100% Private**: All audio is processed transiently in memory — nothing is ever recorded, saved to disk, or sent over the network.
+- **100% Offline**: All audio is processed on-device — the app must never request `INTERNET` permission. (Local voice recording and library playback are planned in Phase 2.)
 
 ---
 
@@ -50,7 +50,7 @@ kiss-counter/
 ├── core/                              # Pure Kotlin/JVM module (zero Android dependencies)
 │   ├── build.gradle.kts
 │   └── src/
-│       ├── main/kotlin/com/shovon/kisscounter/core/
+│       ├── main/kotlin/com/android/kissi/core/
 │       │   ├── AcousticFeatures.kt    # Zero-allocation DSP feature extractor
 │       │   ├── AudioFormatSpec.kt     # 16kHz mono PCM-16 validation contract
 │       │   ├── AudioInputSource.kt    # Platform-agnostic audio source interface
@@ -62,7 +62,7 @@ kiss-counter/
 │       │   ├── KissEngine.kt          # Public engine API & KissEvent model
 │       │   ├── MockAudioInputSource.kt# Synthetic kiss, speech, click & silence generator
 │       │   └── SimpleKissEngine.kt    # Thread-safe producer-consumer engine
-│       └── test/kotlin/com/shovon/kisscounter/core/
+│       └── test/kotlin/com/android/kissi/core/
 │           ├── AcousticFeatureExtractorTest.kt
 │           ├── KissDetectorTest.kt
 │           └── SimpleKissEngineTest.kt
@@ -71,14 +71,18 @@ kiss-counter/
 │   └── src/
 │       ├── main/
 │       │   ├── AndroidManifest.xml
-│       │   ├── kotlin/com/shovon/kisscounter/
+│       │   ├── kotlin/com/android/kissi/
 │       │   │   ├── android/adapter/AndroidAudioInputSource.kt
-│       │   │   ├── FloatingHeartsView.kt
+│       │   │   ├── ui/
+│       │   │   │   ├── components/
+│       │   │   │   ├── theme/
+│       │   │   │   ├── KissCounterScreen.kt
+│       │   │   │   └── SettingsScreen.kt
 │       │   │   ├── GiftMilestones.kt
 │       │   │   ├── GiftPreferences.kt
 │       │   │   └── MainActivity.kt
-│       │   └── res/                   # Velvet-rose theme, layouts, adaptive launcher icon
-│       └── test/kotlin/com/shovon/kisscounter/
+│       │   └── res/                   # Themes, strings, adaptive launcher icon
+│       └── test/kotlin/com/android/kissi/
 │           └── GiftMilestonesTest.kt
 ├── docs/                              # Architecture & specification documents
 ├── .github/workflows/ci.yml           # CI: core JVM tests + Android unit tests + Debug APK
@@ -106,7 +110,7 @@ The `:core` module is pure Kotlin/JVM and runs without needing an Android SDK:
 ## 📱 Building & Installing the Android APK
 
 ### Option 1: Download from GitHub Actions (No Local Android Studio Required)
-Every push to `main` runs the CI workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), executes `:core:test`, `:app:testDebugUnitTest`, `:app:lintDebug`, and uploads **`KissCounter-debug-apk`** (`app-debug.apk`) as a build artifact ready to install on an Android device (Android 7.0 / API 24+).
+Every push to any branch runs the CI workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml), executes `:core:test`, `:app:testDebugUnitTest`, `:app:lintDebug`, verifies the manifest has no `INTERNET` permission, and uploads **`kiss-counter-debug-apk`** (`app-debug.apk`). Pushes to `main` also publish a signed release APK to GitHub Releases once the signing secrets are configured.
 
 ### Option 2: Build Locally (with Android SDK)
 1. Open the repository in **Android Studio** (or set `ANDROID_HOME` / `local.properties`).

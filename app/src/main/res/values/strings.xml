@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Kiss Counter</string>
-    <string name="title_for_recipient">For %1$s 💋</string>
+    <string name="title_for_recipient">For %1$s</string>
     <string name="status_listening">Listening for kisses…</string>
     <string name="status_paused">Paused</string>
     <string name="status_permission_needed">Microphone permission needed</string>
@@ -12,20 +12,29 @@
     <string name="btn_start_listening">Start Listening</string>
     <string name="btn_pause_listening">Pause Listening</string>
     <string name="btn_grant_permission">Allow Microphone</string>
+    <string name="btn_open_settings">Open Settings</string>
+    <string name="settings_title">Settings</string>
+    <string name="settings_back">Back</string>
+    <string name="settings_personalization_section">Personalization</string>
+    <string name="settings_detection_section">Detection</string>
+    <string name="settings_milestones_section">Milestones</string>
+    <string name="settings_data_section">Kiss Jar Data</string>
     <string name="sensitivity_label">Detection Sensitivity</string>
     <string name="sensitivity_strict">Strict</string>
     <string name="sensitivity_balanced">Balanced</string>
     <string name="sensitivity_sensitive">Sensitive</string>
-    <string name="haptics_on">Haptics: On</string>
-    <string name="haptics_off">Haptics: Off</string>
-    <string name="btn_reset">Reset</string>
-    <string name="edit_gift_title">Personalize Your Gift</string>
-    <string name="edit_name_hint">Beloved\'s Name or Nickname</string>
+    <string name="haptics_title">Heartbeat Haptics</string>
+    <string name="haptics_subtitle">Gentle double-tap vibration on each kiss</string>
+    <string name="btn_reset">Reset Kiss Jar</string>
+    <string name="edit_name_hint">Name or Nickname</string>
     <string name="edit_note_hint">Sweet Love Note</string>
     <string name="save">Save</string>
+    <string name="saved">Saved</string>
     <string name="cancel">Cancel</string>
     <string name="reset_confirm_title">Reset Kiss Jar?</string>
     <string name="reset_confirm_message">This will clear your saved kiss counter back to 0. Are you sure?</string>
     <string name="reset_confirm_yes">Reset to 0</string>
-    <string name="permission_rationale">Kiss Counter listens on-device for kiss sounds and never records or uploads audio.</string>
+    <string name="permission_rationale">Kiss Counter listens completely offline on your device for kiss sounds and never uploads audio.</string>
+    <string name="milestone_reached">Reached</string>
+    <string name="milestone_remaining">%1$d to go</string>
 </resources>

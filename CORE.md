@@ -1,28 +1,31 @@
 # Kiss Counter — Core Definition
 
 ## Purpose
-Kiss Counter is a mobile application that continuously listens to live microphone input on-device and detects kiss-like (“kisi”) sound events in real time.
+Kiss Counter is a fully offline, open-source Android voice recorder whose headline feature is real-time, on-device kiss counting.
 
-Each detected kiss event increments a counter that is visible to the user.
+It records high-quality audio locally while optionally detecting and marking kiss-like ("kisi") acoustic events in real time.
 
 ## Scope
-The core responsibility of Kiss Counter is limited to:
+The core layer (`:core`, pure Kotlin/JVM with zero Android imports) is responsible for:
 
-- Accessing live microphone audio
-- Continuously monitoring audio input
-- Detecting kiss-like acoustic events
-- Registering each detected event
+- Accepting streaming audio frames (live microphone capture in production, or file-backed sources for automated tests and offline training/evaluation)
+- Continuously monitoring the unprocessed 16 kHz mono detection signal
+- Proposing candidate bursts and confirming kiss-like acoustic events (heuristic stage today; heuristic + lightweight on-device classifier planned in Phase 4)
+- Registering each confirmed event with timestamp and confidence
 - Maintaining a running count
 
-## Non-Goals (Core Layer)
-The following are intentionally excluded from the core definition:
+The Android application layer (`:app`, `com.android.kissi`) owns:
+- Foreground microphone capture (48 kHz PCM-16 fan-out to recorder, waveform, and 16 kHz detector copy)
+- Local recording storage, playback, rename, delete, share, and M4A/AAC export
+- Optional on-device personalized training mode (Phase 5)
+- Material 3 Expressive Jetpack Compose UI, settings, milestones, and offline personalization
 
-- UI design or layout
-- Visual styling or animations
-- Platform-specific implementation details
-- Model training methodology
-- Cloud processing or data storage
-- Social, sharing, or gamification features
+## Non-Goals (Core Layer)
+The following remain excluded from `:core`:
+
+- UI design, layout, visual styling, or animations
+- Platform-specific Android APIs, storage, or foreground service code
+- Network access or cloud processing (the app is strictly offline and must never request `INTERNET`)
 
 ## Design Principle
 The detection and counting logic must remain independent of:
@@ -30,4 +33,4 @@ The detection and counting logic must remain independent of:
 - Visual design
 - Platform-specific frameworks
 
-This ensures that the core functionality can be reused, extended, or re-skinned without changing its fundamental behavior.
+This ensures `:core` stays testable on pure JVM and reusable across live capture and offline WAV evaluation.
