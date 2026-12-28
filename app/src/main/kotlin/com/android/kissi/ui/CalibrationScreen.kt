@@ -549,7 +549,17 @@ private fun ResultStep(
                 }
             }
         }
-        Spacer(modifier = Modifier.height(28.dp))
+        if (caught < 7 || falseCounts > 2) {
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Score looks low. Try moving closer or recording in a quieter spot, then retrain.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(24.dp))
         Button(
             onClick = onAccept,
             shape = CircleShape,

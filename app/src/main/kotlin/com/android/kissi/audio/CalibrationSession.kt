@@ -82,7 +82,10 @@ class CalibrationSession(private val context: Context) {
     private var audioRecord: AudioRecord? = null
     private var timerThread: Thread? = null
 
-    private val recentFrames = ArrayDeque<FloatArray>(extractor.numFrames)
+    // Keep 2.0 seconds (100 frames @ 20 ms) so manual taps AFTER hearing a kiss
+    // still find and center on the actual kiss peak instead of post-kiss silence.
+    private val recentFrames = ArrayDeque<FloatArray>(MANUAL_HISTORY_FRAMES)
+    private var adaptiveNoiseFloor = 0.002f
     private var lastCaptureMs = 0L
 
     fun startCalibration() {
@@ -110,13 +113,20 @@ class CalibrationSession(private val context: Context) {
         }
     }
 
-    /** Manual fallback tap in case a very soft kiss did not cross the burst trigger. */
+    /**
+     * Manual fallback tap after hearing a soft/distant kiss.
+     * Searches the last ~1.4 s of audio for the actual loudest transient peak
+     * so human reaction delay never trains the model on room silence.
+     */
     fun markManualKiss() {
         if (_state.value.step != CalibrationStep.CAPTURING_KISS_ROUND) return
         val patch = synchronized(recentFrames) {
             if (recentFrames.isEmpty()) return
-            extractor.extractPatch(recentFrames.toList())
+            val list = recentFrames.toList()
+            val searchStart = (list.size - MANUAL_SEARCH_FRAMES).coerceAtLeast(0)
+            extractor.extractPeakCenteredPatch(list, searchStart)
         }
+        lastCaptureMs = System.currentTimeMillis()
         recordKissPatch(patch)
     }
 
@@ -149,6 +159,7 @@ class CalibrationSession(private val context: Context) {
         stopCapture()
         collectedKissRounds[index].clear()
         synchronized(recentFrames) { recentFrames.clear() }
+        adaptiveNoiseFloor = 0.002f
         lastCaptureMs = 0L
         _state.value = CalibrationUiState(
             step = CalibrationStep.CAPTURING_KISS_ROUND,
@@ -300,8 +311,8 @@ class CalibrationSession(private val context: Context) {
         val rec = opened.recorder
         val sourceName = opened.sourceName
         val gain = when (sourceName) {
-            "UNPROCESSED" -> 1.85f
-            "VOICE_RECOGNITION" -> 1.25f
+            "UNPROCESSED" -> 2.4f
+            "VOICE_RECOGNITION" -> 1.4f
             else -> 1.0f
         }
 
@@ -331,21 +342,29 @@ class CalibrationSession(private val context: Context) {
                 }
             } else {
                 val now = System.currentTimeMillis()
-                synchronized(recentFrames) {
-                    if (recentFrames.size >= extractor.numFrames) {
+                val snapshot = synchronized(recentFrames) {
+                    if (recentFrames.size >= MANUAL_HISTORY_FRAMES) {
                         recentFrames.removeFirst()
                     }
                     recentFrames.addLast(frame16)
+                    if (recentFrames.size >= extractor.numFrames) recentFrames.toList() else null
                 }
                 val f = AcousticFeatureExtractor.extract(frame16)
-                if (now - lastCaptureMs >= MIN_KISS_SPACING_MS &&
-                    f.rms >= CAPTURE_RMS_THRESHOLD &&
-                    f.kissBandRatio >= 0.25f
+                // Track quiet room floor so arm's-length (35 cm) kisses still cross trigger
+                if (f.rms < adaptiveNoiseFloor * 2.2f + 0.002f) {
+                    adaptiveNoiseFloor = (adaptiveNoiseFloor * 0.94f + f.rms * 0.06f)
+                        .coerceIn(0.0008f, 0.04f)
+                }
+                val triggerRms = maxOf(0.0045f, adaptiveNoiseFloor * 3.0f)
+                if (snapshot != null &&
+                    now - lastCaptureMs >= MIN_KISS_SPACING_MS &&
+                    f.rms >= triggerRms &&
+                    f.kissBandRatio >= 0.20f &&
+                    f.voicedLowRatio <= 0.55f
                 ) {
                     lastCaptureMs = now
-                    val patch = synchronized(recentFrames) {
-                        extractor.extractPatch(recentFrames.toList())
-                    }
+                    val searchStart = (snapshot.size - extractor.numFrames - 4).coerceAtLeast(0)
+                    val patch = extractor.extractPeakCenteredPatch(snapshot, searchStart)
                     recordKissPatch(patch)
                 }
             }
@@ -379,6 +398,7 @@ class CalibrationSession(private val context: Context) {
         private const val REST_SECONDS = 5
         private const val NEGATIVE_SECONDS = 15
         private const val MIN_KISS_SPACING_MS = 280L
-        private const val CAPTURE_RMS_THRESHOLD = 0.015f
+        private const val MANUAL_HISTORY_FRAMES = 100 // 2.0 s @ 20 ms
+        private const val MANUAL_SEARCH_FRAMES = 70   // 1.4 s lookback for human tap delay
     }
 }

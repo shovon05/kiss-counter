@@ -40,19 +40,21 @@ object PersonalModelTrainer {
         require(negativePatches.size >= 4) { "Need at least 4 negative patches for calibration." }
 
         val safeHoldoutIdx = holdoutRoundIndex.coerceIn(0, kissRounds.lastIndex)
+        val extractor = LogMelExtractor()
         val trainPos = kissRounds.flatMapIndexed { idx, round ->
-            if (idx == safeHoldoutIdx) emptyList() else round
+            if (idx == safeHoldoutIdx) emptyList() else round.map { extractor.normalizeDistance(it) }
         }
-        val testPos = kissRounds[safeHoldoutIdx]
+        val testPos = kissRounds[safeHoldoutIdx].map { extractor.normalizeDistance(it) }
         require(trainPos.isNotEmpty() && testPos.isNotEmpty()) {
             "Training and held-out kiss rounds must both contain captured kisses."
         }
 
-        val negHoldoutCount = maxOf(1, (negativePatches.size * NEGATIVE_HOLDOUT_FRACTION).toInt())
-            .coerceAtMost(negativePatches.size - 1)
-        val splitPoint = negativePatches.size - negHoldoutCount
-        val trainNeg = negativePatches.subList(0, splitPoint)
-        val testNeg = negativePatches.subList(splitPoint, negativePatches.size)
+        val normNegatives = negativePatches.map { extractor.normalizeDistance(it) }
+        val negHoldoutCount = maxOf(1, (normNegatives.size * NEGATIVE_HOLDOUT_FRACTION).toInt())
+            .coerceAtMost(normNegatives.size - 1)
+        val splitPoint = normNegatives.size - negHoldoutCount
+        val trainNeg = normNegatives.subList(0, splitPoint)
+        val testNeg = normNegatives.subList(splitPoint, normNegatives.size)
 
         val dim = trainPos.first().size
         require(
@@ -128,12 +130,18 @@ object PersonalModelTrainer {
             bias = b.toFloat(),
             mean = mean,
             std = std,
-            modelName = "personalized-v1"
+            modelName = "personalized-v1",
+            perSampleNormalize = true
         )
 
         val dummyFeatures = AcousticFeatures(0.1f, 0.2f, 2f, 0.2f, 0.7f)
-        val caught = testPos.count { classifier.predictKissProbability(it, dummyFeatures) >= threshold }
-        val falseCounts = testNeg.count { classifier.predictKissProbability(it, dummyFeatures) >= threshold }
+        // testPos/testNeg are already mean-normalized, so compare against raw-normalized equivalents
+        val caught = kissRounds[safeHoldoutIdx].count {
+            classifier.predictKissProbability(it, dummyFeatures) >= threshold
+        }
+        val falseCounts = negativePatches.subList(splitPoint, negativePatches.size).count {
+            classifier.predictKissProbability(it, dummyFeatures) >= threshold
+        }
 
         return PersonalTrainingResult(
             classifier = classifier,

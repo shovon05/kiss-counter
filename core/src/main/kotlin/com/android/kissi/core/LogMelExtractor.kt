@@ -87,6 +87,42 @@ class LogMelExtractor(
         return output
     }
 
+    /**
+     * Extracts a `numFrames`-wide patch centered on the highest-energy frame inside [frames].
+     * Guarantees training (auto + manual tap) and live inference align identically in time.
+     */
+    fun extractPeakCenteredPatch(frames: List<FloatArray>, searchStartIndex: Int = 0): FloatArray {
+        if (frames.isEmpty()) return extractPatch(emptyList())
+        val safeStart = searchStartIndex.coerceIn(0, frames.lastIndex)
+        var peakIdx = safeStart
+        var bestScore = -1f
+        for (i in safeStart until frames.size) {
+            val f = frames[i]
+            var sumSq = 0f
+            for (s in f) sumSq += s * s
+            if (sumSq > bestScore) {
+                bestScore = sumSq
+                peakIdx = i
+            }
+        }
+        val half = numFrames / 2
+        val start = (peakIdx - half).coerceIn(0, (frames.size - numFrames).coerceAtLeast(0))
+        val end = minOf(frames.size, start + numFrames)
+        return extractPatch(frames.subList(start, end))
+    }
+
+    /**
+     * Subtracts the patch's mean log-energy so quiet distant kisses and louder close kisses
+     * share the same spectral shape distribution.
+     */
+    fun normalizeDistance(patch: FloatArray): FloatArray {
+        if (patch.isEmpty()) return patch
+        var sum = 0.0
+        for (v in patch) sum += v
+        val mean = (sum / patch.size).toFloat()
+        return FloatArray(patch.size) { i -> patch[i] - mean }
+    }
+
     private fun buildMelFilterbank(): Array<FloatArray> {
         val lowMel = hzToMel(minFreqHz)
         val highMel = hzToMel(maxFreqHz)

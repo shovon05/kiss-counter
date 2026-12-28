@@ -14,13 +14,13 @@ class PersonalModelTrainerTest {
     private val frameSize = 320
     private val extractor = LogMelExtractor()
 
-    private fun kissPatch(seed: Int): FloatArray {
+    private fun kissPatch(seed: Int, amplitude: Float = 0.38f): FloatArray {
         val rnd = Random(seed)
         val frames = List(12) { f ->
             val env = if (f in 4..8) {
-                0.38f * exp(-1.1f * ((f - 4) / 5f))
+                amplitude * exp(-1.1f * ((f - 4) / 5f))
             } else {
-                0.006f
+                0.004f
             }
             FloatArray(frameSize) { i ->
                 val t = (f * frameSize + i) / sr
@@ -30,6 +30,44 @@ class PersonalModelTrainerTest {
             }
         }
         return extractor.extractPatch(frames)
+    }
+
+    @Test
+    fun `detects quiet distant kisses after training on loud close kisses`() {
+        val kissRounds = (0 until 5).map { r ->
+            (0 until 10).map { k ->
+                // Rounds 0..3 loud close, Round 4 quiet distant (~20 dB quieter)
+                val amp = if (r == 4) 0.05f else 0.42f
+                kissPatch(r * 100 + k, amplitude = amp)
+            }
+        }
+        val negPatches = (0 until 30).map { negativePatch(2000 + it) }
+
+        val result = PersonalModelTrainer.trainAndEvaluate(
+            kissRounds = kissRounds,
+            negativePatches = negPatches,
+            holdoutRoundIndex = 4
+        )
+        assertTrue(
+            result.heldOutKissCaught >= 8,
+            "Distance-invariant model should catch >=8/10 quiet distant kisses, got ${result.heldOutKissCaught}"
+        )
+    }
+
+    @Test
+    fun `extractPeakCenteredPatch finds delayed kiss peak for manual tap`() {
+        val silent = List(30) { FloatArray(frameSize) { 0.002f } }
+        val kiss = List(5) { f ->
+            FloatArray(frameSize) { i ->
+                0.3f * sin(2.0 * PI * 2400.0 * (f * frameSize + i) / sr).toFloat()
+            }
+        }
+        val trailingDelay = List(25) { FloatArray(frameSize) { 0.002f } } // 500 ms reaction delay
+        val full = silent + kiss + trailingDelay
+        val patch = extractor.extractPeakCenteredPatch(full, searchStartIndex = 0)
+        assertEquals(extractor.featureCount, patch.size)
+        // Must contain actual kiss energy, not silence (-13.8)
+        assertTrue(patch.max() > -5f, "Peak-centered patch should capture delayed kiss, max=${patch.max()}")
     }
 
     private fun negativePatch(seed: Int): FloatArray {

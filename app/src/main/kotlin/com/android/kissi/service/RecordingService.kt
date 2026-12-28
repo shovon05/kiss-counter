@@ -419,10 +419,10 @@ class RecordingService : Service() {
     }
 
     private fun detectorGainForSource(sourceName: String): Float = when (sourceName) {
-        // Gentle boost on raw UNPROCESSED captures without pushing breath/speech into clipping.
+        // Gentle boost on raw UNPROCESSED captures so distant kisses stay audible to the detector.
         // The original recorded WAV file is never modified.
-        "UNPROCESSED" -> 1.85f
-        "VOICE_RECOGNITION" -> 1.25f
+        "UNPROCESSED" -> 2.2f
+        "VOICE_RECOGNITION" -> 1.35f
         else -> 1.0f
     }
 

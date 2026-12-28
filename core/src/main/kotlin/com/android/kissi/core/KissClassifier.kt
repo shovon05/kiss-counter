@@ -23,7 +23,8 @@ class LogisticKissClassifier(
     val bias: Float,
     val mean: FloatArray = FloatArray(weights.size),
     val std: FloatArray = FloatArray(weights.size) { 1f },
-    override val modelName: String = "logistic-logmel"
+    override val modelName: String = "logistic-logmel",
+    val perSampleNormalize: Boolean = false
 ) : KissClassifier {
 
     init {
@@ -36,10 +37,18 @@ class LogisticKissClassifier(
         require(logMelPatch.size == weights.size) {
             "Expected ${weights.size} features, got ${logMelPatch.size}."
         }
+        val patch = if (perSampleNormalize) {
+            var sum = 0.0
+            for (v in logMelPatch) sum += v
+            val avg = (sum / logMelPatch.size).toFloat()
+            FloatArray(logMelPatch.size) { i -> logMelPatch[i] - avg }
+        } else {
+            logMelPatch
+        }
         var z = bias.toDouble()
         for (i in weights.indices) {
             val s = if (std[i] > 1e-6f) std[i] else 1f
-            val norm = (logMelPatch[i] - mean[i]) / s
+            val norm = (patch[i] - mean[i]) / s
             z += weights[i] * norm
         }
         return sigmoid(z).toFloat().coerceIn(0f, 1f)

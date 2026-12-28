@@ -55,6 +55,7 @@ class PersonalModelStore private constructor(context: Context) {
                 .put("heldOutFalseCounts", saved.heldOutFalseCounts)
                 .put("heldOutNegativeTotal", saved.heldOutNegativeTotal)
                 .put("threshold", saved.threshold.toDouble())
+                .put("perSampleNormalize", saved.classifier.perSampleNormalize)
                 .put("trainedAtMs", saved.trainedAtMs)
 
             val tmp = File(modelFile.parentFile, "personal_model.json.tmp")
@@ -93,7 +94,8 @@ class PersonalModelStore private constructor(context: Context) {
                 bias = obj.getDouble("bias").toFloat(),
                 mean = mean,
                 std = std,
-                modelName = obj.optString("modelName", "personalized-v1")
+                modelName = obj.optString("modelName", "personalized-v1"),
+                perSampleNormalize = obj.optBoolean("perSampleNormalize", true)
             )
             PersonalModelRecord(
                 classifier = clf,
