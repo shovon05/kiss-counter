@@ -32,7 +32,10 @@ class RecordingStore private constructor(context: Context) {
     var activeRecordingId: String? = null
 
     init {
-        recoverAndReload()
+        // Initial load stays lightweight; crash recovery runs asynchronously from MainActivity
+        _recordings.value = synchronized(lock) {
+            loadIndexLocked().sortedByDescending { it.createdAtMs }
+        }
     }
 
     fun getAudioFile(metadata: RecordingMetadata): File = File(recordingsDir, metadata.fileName)
@@ -300,7 +303,6 @@ class RecordingStore private constructor(context: Context) {
             out.write(arr.toString().toByteArray(Charsets.UTF_8))
             out.fd.sync()
         }
-        if (indexFile.exists()) indexFile.delete()
         if (!tmp.renameTo(indexFile)) {
             indexFile.writeText(arr.toString(), Charsets.UTF_8)
             tmp.delete()

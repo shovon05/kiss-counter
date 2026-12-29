@@ -15,6 +15,7 @@ import android.media.AudioRecord
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Process
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -29,6 +30,7 @@ import com.android.kissi.audio.AudioSourceSelector
 import com.android.kissi.audio.CallbackAudioInputSource
 import com.android.kissi.audio.KissMarker
 import com.android.kissi.audio.LiveRecordingState
+import com.android.kissi.audio.MicrophoneProbe
 import com.android.kissi.audio.PersonalModelStore
 import com.android.kissi.audio.RecordingMetadata
 import com.android.kissi.audio.RecordingMode
@@ -38,12 +40,14 @@ import com.android.kissi.audio.Resampler48To16
 import com.android.kissi.audio.WaveformMath
 import com.android.kissi.audio.WavRecorderWriter
 import com.android.kissi.core.AcousticFallbackClassifier
+import com.android.kissi.core.HighPassFilter
 import com.android.kissi.core.KissDetector
 import com.android.kissi.core.KissEvent
 import com.android.kissi.core.SimpleKissEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
@@ -51,11 +55,12 @@ import kotlin.math.roundToInt
 /**
  * Foreground microphone recording service.
  *
- * Captures a single 48 kHz mono PCM-16 stream (preferring `UNPROCESSED`, then
- * `VOICE_RECOGNITION`, then `MIC`) and fans it out to:
+ * Captures a single 48 kHz mono (or verified stereo when opted in and supported) PCM-16
+ * stream (preferring `UNPROCESSED`, then `VOICE_RECOGNITION`, then `MIC`) and fans it out to:
  * 1. Dedicated crash-safe WAV writer (zero dropped frames)
  * 2. Live scrolling waveform meter
- * 3. In `VOICE_AND_KISS` mode, an anti-aliased 16 kHz resampled copy for [SimpleKissEngine]
+ * 3. In `VOICE_AND_KISS` mode, an anti-aliased 16 kHz resampled & rumble-filtered copy
+ *    for [SimpleKissEngine] (the original WAV file is never modified)
  */
 class RecordingService : Service() {
 
@@ -72,12 +77,19 @@ class RecordingService : Service() {
     private var callbackAudioSource: CallbackAudioInputSource? = null
     private var kissEngine: SimpleKissEngine? = null
     private var resampler: Resampler48To16? = null
+    private val detectorHighPass = HighPassFilter()
 
     private var activeId: String? = null
     private var activeTitle: String = ""
     private var activeCreatedAtMs: Long = 0L
     private var activeMode: RecordingMode = RecordingMode.VOICE_AND_KISS
+
+    @Volatile
     private var activeSourceName: String = "MIC"
+
+    @Volatile
+    private var activeChannels: Int = RecordingMetadata.DEFAULT_CHANNELS
+
     private val collectedMarkers = mutableListOf<KissMarker>()
     private val waveformRing = ArrayDeque<Float>(WAVEFORM_BAR_COUNT)
 
@@ -89,6 +101,9 @@ class RecordingService : Service() {
 
     @Volatile
     private var currentStatus = RecordingStatus.IDLE
+
+    @Volatile
+    private var lastNotificationUpdateMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -105,18 +120,20 @@ class RecordingService : Service() {
             },
             onDeviceChanged = { notice ->
                 if (currentStatus == RecordingStatus.RECORDING || currentStatus == RecordingStatus.PAUSED) {
-                    _state.value = _state.value.copy(noticeMessage = notice)
+                    _state.update { it.copy(noticeMessage = notice) }
                 }
             },
             onMicSilencedChanged = { silenced ->
                 if (currentStatus == RecordingStatus.RECORDING) {
-                    _state.value = _state.value.copy(
-                        noticeMessage = if (silenced) {
-                            "Another app is using the microphone"
-                        } else {
-                            null
-                        }
-                    )
+                    _state.update {
+                        it.copy(
+                            noticeMessage = if (silenced) {
+                                "Another app is using the microphone"
+                            } else {
+                                null
+                            }
+                        )
+                    }
                 }
             }
         )
@@ -174,8 +191,9 @@ class RecordingService : Service() {
             activeCreatedAtMs = System.currentTimeMillis()
             activeMode = mode
             activeTitle = store.nextDefaultTitle(mode, activeCreatedAtMs)
+            activeChannels = resolveDesiredChannels()
             collectedMarkers.clear()
-            waveformRing.clear()
+            synchronized(waveformRing) { waveformRing.clear() }
             paused = false
             currentStatus = RecordingStatus.RECORDING
             store.activeRecordingId = activeId
@@ -183,27 +201,15 @@ class RecordingService : Service() {
             startForegroundCompat(buildNotification(paused = false, kissCount = 0))
             acquireWakeLock()
 
-            val writer = WavRecorderWriter(
-                tempFile = store.getTempFileForId(requireNotNull(activeId)),
-                finalFile = store.getFinalFileForId(requireNotNull(activeId)),
-                sampleRateHz = RecordingMetadata.DEFAULT_SAMPLE_RATE_HZ,
-                channels = RecordingMetadata.DEFAULT_CHANNELS,
-                onError = { err ->
-                    stopAndSaveRecording("Recording stopped — storage error: ${err.message ?: "write failed"}")
-                }
-            )
-            writer.start()
-            wavWriter = writer
-
             if (mode == RecordingMode.VOICE_AND_KISS) {
                 setupKissEngine()
             } else {
                 tearDownKissEngine()
             }
 
-            val opened = startCaptureLoop()
+            // Open the microphone before creating WavRecorderWriter so actual channel count matches.
+            val opened = openRecorderAndStartCapture()
             if (!opened) {
-                writer.finish()
                 store.activeRecordingId = null
                 activeId = null
                 tearDownKissEngine()
@@ -212,6 +218,23 @@ class RecordingService : Service() {
                 ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return
+            }
+
+            val writer = WavRecorderWriter(
+                tempFile = store.getTempFileForId(requireNotNull(activeId)),
+                finalFile = store.getFinalFileForId(requireNotNull(activeId)),
+                sampleRateHz = RecordingMetadata.DEFAULT_SAMPLE_RATE_HZ,
+                channels = activeChannels,
+                onError = { err ->
+                    stopAndSaveRecording("Recording stopped — storage error: ${err.message ?: "write failed"}")
+                }
+            )
+            writer.start()
+            wavWriter = writer
+
+            val rec = audioRecord
+            if (rec != null) {
+                launchCaptureThread(rec, activeChannels)
             }
 
             _state.value = LiveRecordingState(
@@ -226,10 +249,16 @@ class RecordingService : Service() {
                 burstTrigger = 0,
                 audioSourceName = activeSourceName,
                 sampleRateHz = RecordingMetadata.DEFAULT_SAMPLE_RATE_HZ,
+                channels = activeChannels,
                 noticeMessage = null,
                 errorMessage = null
             )
         }
+    }
+
+    private fun resolveDesiredChannels(): Int {
+        if (!prefs.preferStereoMic) return RecordingMetadata.DEFAULT_CHANNELS
+        return if (MicrophoneProbe.probe(this).supportsStereoCapture) 2 else 1
     }
 
     private fun pauseRecording(notice: String?) {
@@ -243,13 +272,15 @@ class RecordingService : Service() {
             interruptMonitor.stop()
 
             val elapsed = wavWriter?.elapsedMs() ?: _state.value.elapsedMs
-            _state.value = _state.value.copy(
-                status = RecordingStatus.PAUSED,
-                elapsedMs = elapsed,
-                audioLevel = 0f,
-                noticeMessage = notice
-            )
-            updateNotification(paused = true, kissCount = collectedMarkers.size)
+            _state.update {
+                it.copy(
+                    status = RecordingStatus.PAUSED,
+                    elapsedMs = elapsed,
+                    audioLevel = 0f,
+                    noticeMessage = notice
+                )
+            }
+            updateNotification(paused = true, kissCount = collectedMarkers.size, force = true)
         }
     }
 
@@ -263,6 +294,7 @@ class RecordingService : Service() {
             }
 
             resampler?.reset()
+            detectorHighPass.reset()
             if (activeMode == RecordingMode.VOICE_AND_KISS) {
                 kissEngine?.let { engine ->
                     if (!engine.isRunning()) {
@@ -274,25 +306,33 @@ class RecordingService : Service() {
 
             paused = false
             currentStatus = RecordingStatus.RECORDING
-            val opened = startCaptureLoop()
-            if (!opened) {
+            val opened = openRecorderAndStartCapture(lockedChannels = activeChannels)
+            val rec = audioRecord
+            if (!opened || rec == null) {
                 paused = true
                 currentStatus = RecordingStatus.PAUSED
                 kissEngine?.stop()
-                _state.value = _state.value.copy(
-                    status = RecordingStatus.PAUSED,
-                    noticeMessage = "Could not reopen microphone — tap Resume to try again"
-                )
-                updateNotification(paused = true, kissCount = collectedMarkers.size)
+                _state.update {
+                    it.copy(
+                        status = RecordingStatus.PAUSED,
+                        noticeMessage = "Could not reopen microphone — tap Resume to try again"
+                    )
+                }
+                updateNotification(paused = true, kissCount = collectedMarkers.size, force = true)
                 return
             }
 
-            _state.value = _state.value.copy(
-                status = RecordingStatus.RECORDING,
-                audioSourceName = activeSourceName,
-                noticeMessage = null
-            )
-            updateNotification(paused = false, kissCount = collectedMarkers.size)
+            launchCaptureThread(rec, activeChannels)
+
+            _state.update {
+                it.copy(
+                    status = RecordingStatus.RECORDING,
+                    audioSourceName = activeSourceName,
+                    channels = activeChannels,
+                    noticeMessage = null
+                )
+            }
+            updateNotification(paused = false, kissCount = collectedMarkers.size, force = true)
         }
     }
 
@@ -304,6 +344,7 @@ class RecordingService : Service() {
         val titleSnapshot: String
         val createdSnapshot: Long
         val sourceSnapshot: String
+        val channelsSnapshot: Int
 
         synchronized(lock) {
             if (currentStatus == RecordingStatus.IDLE) return
@@ -320,6 +361,7 @@ class RecordingService : Service() {
             titleSnapshot = activeTitle
             createdSnapshot = activeCreatedAtMs
             sourceSnapshot = activeSourceName
+            channelsSnapshot = activeChannels
 
             activeId = null
             wavWriter = null
@@ -339,7 +381,7 @@ class RecordingService : Service() {
                     createdAtMs = createdSnapshot,
                     durationMs = finalized.durationMs,
                     sampleRateHz = RecordingMetadata.DEFAULT_SAMPLE_RATE_HZ,
-                    channels = RecordingMetadata.DEFAULT_CHANNELS,
+                    channels = channelsSnapshot,
                     mode = modeSnapshot,
                     kissMarkers = markersSnapshot,
                     audioSourceName = sourceSnapshot,
@@ -359,6 +401,7 @@ class RecordingService : Service() {
             status = RecordingStatus.IDLE,
             mode = modeSnapshot,
             audioSourceName = sourceSnapshot,
+            channels = channelsSnapshot,
             noticeMessage = notice,
             lastFinishedRecordingId = finishedId
         )
@@ -370,6 +413,7 @@ class RecordingService : Service() {
 
     private fun setupKissEngine() {
         tearDownKissEngine()
+        detectorHighPass.reset()
         val source = CallbackAudioInputSource()
         val personalRecord = if (prefs.usePersonalizedModel) {
             PersonalModelStore.get(this).currentRecord()
@@ -387,19 +431,20 @@ class RecordingService : Service() {
             setSensitivity(prefs.sensitivity)
             setOnKissDetectedListener { event -> onKissDetected(event) }
             setOnErrorListener { err ->
-                _state.value = _state.value.copy(noticeMessage = "Detector notice: ${err.message}")
+                _state.update { it.copy(noticeMessage = "Detector notice: ${err.message}") }
             }
         }
         callbackAudioSource = source
         kissEngine = engine
         activeKissEngine = engine
         resampler = Resampler48To16 { frame16k ->
-            val gain = detectorGainForSource(activeSourceName)
+            val gain = AudioSourceSelector.detectorGainForSource(activeSourceName)
             if (gain != 1f) {
                 for (i in frame16k.indices) {
                     frame16k[i] = (frame16k[i] * gain).coerceIn(-1f, 1f)
                 }
             }
+            detectorHighPass.processInPlace(frame16k)
             source.pushFrame(frame16k)
         }
         engine.start()
@@ -418,110 +463,122 @@ class RecordingService : Service() {
         resampler = null
     }
 
-    private fun detectorGainForSource(sourceName: String): Float = when (sourceName) {
-        // Gentle boost on raw UNPROCESSED captures so distant kisses stay audible to the detector.
-        // The original recorded WAV file is never modified.
-        "UNPROCESSED" -> 2.2f
-        "VOICE_RECOGNITION" -> 1.35f
-        else -> 1.0f
-    }
-
     private fun onKissDetected(event: KissEvent) {
         if (currentStatus != RecordingStatus.RECORDING) return
-        val markerTimeMs = wavWriter?.elapsedMs() ?: _state.value.elapsedMs
+        val rawMarkerTimeMs = wavWriter?.elapsedMs() ?: _state.value.elapsedMs
+        // Detector confirms after trailing silence gap, so shift back slightly to land on the kiss
+        val markerTimeMs = (rawMarkerTimeMs - KISS_MARKER_PREROLL_MS).coerceAtLeast(0L)
         val marker = KissMarker(
             timestampMs = markerTimeMs,
             confidence = event.confidence.coerceIn(0f, 1f)
         )
         val markersCopy: List<KissMarker>
         synchronized(lock) {
+            if (currentStatus != RecordingStatus.RECORDING) return
             collectedMarkers.add(marker)
             markersCopy = collectedMarkers.toList()
         }
 
         prefs.recordKiss(event.count)
         val matchPercent = (event.confidence * 100f).roundToInt().coerceIn(0, 100)
-        _state.value = _state.value.copy(
-            kissMarkers = markersCopy,
-            lastMatchPercent = matchPercent,
-            burstTrigger = _state.value.burstTrigger + 1
-        )
-        updateNotification(paused = false, kissCount = markersCopy.size)
+        _state.update {
+            it.copy(
+                kissMarkers = markersCopy,
+                lastMatchPercent = matchPercent,
+                burstTrigger = it.burstTrigger + 1
+            )
+        }
+        updateNotification(paused = false, kissCount = markersCopy.size, force = false)
 
         if (prefs.hapticsEnabled) {
             triggerKissHeartbeatHaptic()
         }
     }
 
-    private fun startCaptureLoop(): Boolean {
+    /**
+     * Opens the best available recorder. When [lockedChannels] is `null`, attempts stereo if
+     * requested and gracefully falls back to mono when unsupported.
+     */
+    private fun openRecorderAndStartCapture(lockedChannels: Int? = null): Boolean {
         val sampleRate = RecordingMetadata.DEFAULT_SAMPLE_RATE_HZ
-        val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        if (minBuf <= 0) {
-            _state.value = LiveRecordingState(
-                status = RecordingStatus.ERROR,
-                mode = activeMode,
-                errorMessage = "Device does not support 48 kHz mono PCM-16 recording."
-            )
-            return false
+        val candidates = if (lockedChannels != null) {
+            listOf(lockedChannels)
+        } else if (activeChannels == 2) {
+            listOf(2, 1)
+        } else {
+            listOf(1)
         }
 
-        val chunkSamples = sampleRate * CHUNK_DURATION_MS / 1000 // 960 samples = 20 ms
-        val chunkBytes = chunkSamples * 2
-        val hardwareBufBytes = maxOf(minBuf, chunkBytes * 8)
+        var lastError: String? = null
+        for (ch in candidates) {
+            val channelConfig = if (ch == 2) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                channelConfig,
+                AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) {
+                lastError = "Device does not support 48 kHz ${if (ch == 2) "stereo" else "mono"} PCM-16 recording."
+                continue
+            }
 
-        val opened = try {
-            AudioSourceSelector.openBestRecorder(
-                context = this,
-                sampleRateHz = sampleRate,
-                channelConfig = AudioFormat.CHANNEL_IN_MONO,
-                audioFormat = AudioFormat.ENCODING_PCM_16BIT,
-                bufferSizeBytes = hardwareBufBytes
-            )
-        } catch (t: Throwable) {
-            _state.value = LiveRecordingState(
-                status = RecordingStatus.ERROR,
-                mode = activeMode,
-                errorMessage = t.message ?: "Unable to open microphone."
-            )
-            return false
+            val chunkSamples = (sampleRate * CHUNK_DURATION_MS / 1000) * ch
+            val chunkBytes = chunkSamples * 2
+            val hardwareBufBytes = maxOf(minBuf, chunkBytes * 8)
+
+            val opened = try {
+                AudioSourceSelector.openBestRecorder(
+                    context = this,
+                    sampleRateHz = sampleRate,
+                    channelConfig = channelConfig,
+                    audioFormat = AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSizeBytes = hardwareBufBytes
+                )
+            } catch (t: Throwable) {
+                lastError = t.message ?: "Unable to open microphone."
+                continue
+            }
+
+            val recorder = opened.recorder
+            try {
+                recorder.startRecording()
+            } catch (t: Throwable) {
+                recorder.release()
+                lastError = t.message ?: "Microphone failed to start."
+                continue
+            }
+
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                recorder.release()
+                lastError = "Microphone is unavailable (possibly in use by another app)."
+                continue
+            }
+
+            audioRecord = recorder
+            activeSourceName = opened.sourceName
+            activeChannels = ch
+            interruptMonitor.start(recorder)
+            return true
         }
 
-        val recorder = opened.recorder
-        try {
-            recorder.startRecording()
-        } catch (t: Throwable) {
-            recorder.release()
-            _state.value = LiveRecordingState(
+        _state.update {
+            LiveRecordingState(
                 status = RecordingStatus.ERROR,
                 mode = activeMode,
-                errorMessage = t.message ?: "Microphone failed to start."
+                errorMessage = lastError ?: "Unable to open microphone."
             )
-            return false
         }
+        return false
+    }
 
-        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-            recorder.release()
-            _state.value = LiveRecordingState(
-                status = RecordingStatus.ERROR,
-                mode = activeMode,
-                errorMessage = "Microphone is unavailable (possibly in use by another app)."
-            )
-            return false
-        }
-
-        audioRecord = recorder
-        activeSourceName = opened.sourceName
+    private fun launchCaptureThread(recorder: AudioRecord, channels: Int) {
+        val sampleRate = RecordingMetadata.DEFAULT_SAMPLE_RATE_HZ
+        val chunkSamples = (sampleRate * CHUNK_DURATION_MS / 1000) * channels
         capturing = true
-        interruptMonitor.start(recorder)
-
         captureThread = thread(start = true, isDaemon = false, name = "KissCapture48k") {
-            readLoop(recorder, chunkSamples)
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            readLoop(recorder, chunkSamples, channels)
         }
-        return true
     }
 
     private fun stopCaptureLoop() {
@@ -552,16 +609,22 @@ class RecordingService : Service() {
         }
     }
 
-    private fun readLoop(recorder: AudioRecord, chunkSamples: Int) {
+    private fun readLoop(recorder: AudioRecord, chunkSamples: Int, channels: Int) {
         val buffer = ShortArray(chunkSamples)
         var lastUiEmitMs = 0L
         var lastStorageCheckMs = System.currentTimeMillis()
         var smoothedLevel = 0f
+        var stereoVerified = channels != 2
+        var stereoDistinctChecks = 0
 
         while (capturing) {
             val read = try {
-                recorder.read(buffer, 0, chunkSamples)
-            } catch (t: Throwable) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    recorder.read(buffer, 0, chunkSamples, AudioRecord.READ_BLOCKING)
+                } else {
+                    recorder.read(buffer, 0, chunkSamples)
+                }
+            } catch (_: Throwable) {
                 if (capturing) {
                     pauseRecording("Paused — microphone read interrupted")
                 }
@@ -581,24 +644,50 @@ class RecordingService : Service() {
 
             // 2. Resampled 16 kHz fan-out for kiss detection
             if (activeMode == RecordingMode.VOICE_AND_KISS) {
-                resampler?.process(buffer, read)
+                if (channels == 2) {
+                    resampler?.processStereoInterleaved(buffer, read)
+                } else {
+                    resampler?.process(buffer, read)
+                }
             }
 
             // 3. Live scrolling waveform meter (responsive dB-scaled bars, ~18 Hz)
             val bar = WaveformMath.computeBarLevel(buffer, read)
             smoothedLevel = smoothedLevel * 0.25f + bar * 0.75f
+
+            // Verify real stereo separation on the first few audible chunks
+            if (!stereoVerified && smoothedLevel > 0.25f) {
+                if (MicrophoneProbe.areChannelsDistinct(buffer, read)) {
+                    stereoVerified = true
+                } else {
+                    stereoDistinctChecks++
+                    if (stereoDistinctChecks >= STEREO_CHECK_CHUNKS) {
+                        stereoVerified = true
+                        _state.update {
+                            it.copy(noticeMessage = "Phone mirrors one mic onto both stereo channels")
+                        }
+                    }
+                }
+            }
+
             val now = System.currentTimeMillis()
             if (now - lastUiEmitMs >= UI_EMIT_INTERVAL_MS) {
                 lastUiEmitMs = now
-                if (waveformRing.size >= WAVEFORM_BAR_COUNT) {
-                    waveformRing.removeFirst()
+                val barsSnapshot = synchronized(waveformRing) {
+                    if (waveformRing.size >= WAVEFORM_BAR_COUNT) {
+                        waveformRing.removeFirst()
+                    }
+                    waveformRing.addLast(smoothedLevel)
+                    waveformRing.toList()
                 }
-                waveformRing.addLast(smoothedLevel)
-                _state.value = _state.value.copy(
-                    elapsedMs = wavWriter?.elapsedMs() ?: _state.value.elapsedMs,
-                    audioLevel = smoothedLevel,
-                    waveformBars = waveformRing.toList()
-                )
+                val elapsed = wavWriter?.elapsedMs() ?: _state.value.elapsedMs
+                _state.update {
+                    it.copy(
+                        elapsedMs = elapsed,
+                        audioLevel = smoothedLevel,
+                        waveformBars = barsSnapshot
+                    )
+                }
             }
 
             // 4. Periodic low-storage guard during long recordings
@@ -724,7 +813,10 @@ class RecordingService : Service() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgType)
     }
 
-    private fun updateNotification(paused: Boolean, kissCount: Int) {
+    private fun updateNotification(paused: Boolean, kissCount: Int, force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastNotificationUpdateMs < NOTIF_UPDATE_THROTTLE_MS) return
+        lastNotificationUpdateMs = now
         val manager = getSystemService(NotificationManager::class.java) ?: return
         manager.notify(NOTIFICATION_ID, buildNotification(paused, kissCount))
     }
@@ -774,8 +866,11 @@ class RecordingService : Service() {
         private const val CHUNK_DURATION_MS = 20
         private const val WAVEFORM_BAR_COUNT = 84
         private const val UI_EMIT_INTERVAL_MS = 55L
+        private const val NOTIF_UPDATE_THROTTLE_MS = 350L
         private const val STORAGE_CHECK_INTERVAL_MS = 5_000L
         private const val CAPTURE_JOIN_TIMEOUT_MS = 1_500L
+        private const val STEREO_CHECK_CHUNKS = 35
+        private const val KISS_MARKER_PREROLL_MS = 80L
         private const val MAX_WAKELOCK_MS = 6L * 60L * 60L * 1000L // 6 hours safety cap
 
         @Volatile
@@ -815,7 +910,7 @@ class RecordingService : Service() {
         }
 
         fun clearNotice() {
-            _state.value = _state.value.copy(noticeMessage = null, errorMessage = null)
+            _state.update { it.copy(noticeMessage = null, errorMessage = null) }
         }
     }
 }

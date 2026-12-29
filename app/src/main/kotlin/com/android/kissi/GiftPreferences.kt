@@ -11,6 +11,7 @@ import java.util.Locale
 class GiftPreferences(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val countLock = Any()
 
     var totalKisses: Int
         get() = prefs.getInt(KEY_TOTAL_KISSES, 0).coerceAtLeast(0)
@@ -65,10 +66,10 @@ class GiftPreferences(context: Context) {
     /**
      * Returns today's kiss count, automatically resetting to 0 at midnight on a new day.
      */
-    fun getTodayKisses(): Int {
+    fun getTodayKisses(): Int = synchronized(countLock) {
         val today = currentDayKey()
         val storedDay = prefs.getString(KEY_TODAY_DATE, null)
-        return if (storedDay == today) {
+        if (storedDay == today) {
             prefs.getInt(KEY_TODAY_KISSES, 0).coerceAtLeast(0)
         } else {
             prefs.edit()
@@ -82,18 +83,24 @@ class GiftPreferences(context: Context) {
     /**
      * Increments today's kiss count by 1 and persists both today's count and [newTotal].
      */
-    fun recordKiss(newTotal: Int): Int {
+    fun recordKiss(newTotal: Int): Int = synchronized(countLock) {
         val today = currentDayKey()
-        val updatedToday = getTodayKisses() + 1
+        val storedDay = prefs.getString(KEY_TODAY_DATE, null)
+        val currentToday = if (storedDay == today) {
+            prefs.getInt(KEY_TODAY_KISSES, 0).coerceAtLeast(0)
+        } else {
+            0
+        }
+        val updatedToday = currentToday + 1
         prefs.edit()
             .putInt(KEY_TOTAL_KISSES, newTotal.coerceAtLeast(0))
             .putString(KEY_TODAY_DATE, today)
             .putInt(KEY_TODAY_KISSES, updatedToday)
             .apply()
-        return updatedToday
+        updatedToday
     }
 
-    fun resetAllCounts() {
+    fun resetAllCounts() = synchronized(countLock) {
         prefs.edit()
             .putInt(KEY_TOTAL_KISSES, 0)
             .putString(KEY_TODAY_DATE, currentDayKey())

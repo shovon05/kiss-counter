@@ -89,7 +89,9 @@ class LogMelExtractor(
 
     /**
      * Extracts a `numFrames`-wide patch centered on the highest-energy frame inside [frames].
-     * Guarantees training (auto + manual tap) and live inference align identically in time.
+     * Uses mild pre-emphasis (`0.35 * s^2 + 0.65 * (s - prev)^2`) so lip-smack transients
+     * win over low-frequency thumps or room rumble, ensuring training (auto + manual tap)
+     * and live inference align identically in time.
      */
     fun extractPeakCenteredPatch(frames: List<FloatArray>, searchStartIndex: Int = 0): FloatArray {
         if (frames.isEmpty()) return extractPatch(emptyList())
@@ -98,10 +100,16 @@ class LogMelExtractor(
         var bestScore = -1f
         for (i in safeStart until frames.size) {
             val f = frames[i]
-            var sumSq = 0f
-            for (s in f) sumSq += s * s
-            if (sumSq > bestScore) {
-                bestScore = sumSq
+            var score = 0f
+            var prev = if (f.isNotEmpty()) f[0] else 0f
+            for (j in f.indices) {
+                val s = f[j]
+                val d = s - prev
+                score += 0.35f * (s * s) + 0.65f * (d * d)
+                prev = s
+            }
+            if (score > bestScore) {
+                bestScore = score
                 peakIdx = i
             }
         }
@@ -109,6 +117,24 @@ class LogMelExtractor(
         val start = (peakIdx - half).coerceIn(0, (frames.size - numFrames).coerceAtLeast(0))
         val end = minOf(frames.size, start + numFrames)
         return extractPatch(frames.subList(start, end))
+    }
+
+    /**
+     * Shifts a flattened `[numFrames x numMels]` log-mel patch in time by [deltaFrames]
+     * (clamping edge rows). Used for lightweight alignment augmentation during training.
+     */
+    fun shiftPatchFrames(patch: FloatArray, deltaFrames: Int): FloatArray {
+        if (deltaFrames == 0 || patch.size != featureCount) return patch.copyOf()
+        val shifted = FloatArray(featureCount)
+        for (t in 0 until numFrames) {
+            val srcT = (t - deltaFrames).coerceIn(0, numFrames - 1)
+            val dstOff = t * numMels
+            val srcOff = srcT * numMels
+            for (m in 0 until numMels) {
+                shifted[dstOff + m] = patch[srcOff + m]
+            }
+        }
+        return shifted
     }
 
     /**

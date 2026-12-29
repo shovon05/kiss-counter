@@ -36,6 +36,18 @@ class Resampler48To16(
         }
     }
 
+    /** Processes interleaved 48 kHz stereo PCM-16 samples, downmixing cleanly to mono 16 kHz frames. */
+    fun processStereoInterleaved(pcm48Stereo: ShortArray, sampleCount: Int = pcm48Stereo.size) {
+        val limit = sampleCount.coerceIn(0, pcm48Stereo.size)
+        var i = 0
+        while (i + 1 < limit) {
+            val mono = ((pcm48Stereo[i].toInt() + pcm48Stereo[i + 1].toInt()) * 0.5f / PCM_16_DIVISOR)
+                .coerceIn(-1f, 1f)
+            pushSample(mono)
+            i += 2
+        }
+    }
+
     /** Processes a chunk of 48 kHz mono normalized float samples. */
     fun processFloats(samples48: FloatArray, count: Int = samples48.size) {
         val limit = count.coerceIn(0, samples48.size)
@@ -79,8 +91,8 @@ class Resampler48To16(
     companion object {
         const val INPUT_SAMPLE_RATE_HZ = 48_000f
         const val DECIMATION_FACTOR = 3
-        private const val FILTER_TAPS = 25
-        private const val CUTOFF_HZ = 6_800f
+        private const val FILTER_TAPS = 63
+        private const val CUTOFF_HZ = 6_600f
         private const val PCM_16_DIVISOR = 32768.0f
 
         private fun buildHammingSincLowPass(tapCount: Int, cutoffRatio: Float): FloatArray {
@@ -94,7 +106,9 @@ class Resampler48To16(
                 } else {
                     sin(2.0 * PI * cutoffRatio * x) / (PI * x)
                 }
-                val window = 0.54 - 0.46 * cos(2.0 * PI * n / (tapCount - 1))
+                // Blackman window for deeper stopband attenuation above 8 kHz Nyquist
+                val ratio = n.toDouble() / (tapCount - 1)
+                val window = 0.42 - 0.5 * cos(2.0 * PI * ratio) + 0.08 * cos(4.0 * PI * ratio)
                 val v = sinc * window
                 coeffs[n] = v.toFloat()
                 sum += v

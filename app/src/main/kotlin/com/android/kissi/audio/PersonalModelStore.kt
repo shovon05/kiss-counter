@@ -63,7 +63,6 @@ class PersonalModelStore private constructor(context: Context) {
                 out.write(json.toString().toByteArray(Charsets.UTF_8))
                 out.fd.sync()
             }
-            if (modelFile.exists()) modelFile.delete()
             if (!tmp.renameTo(modelFile)) {
                 modelFile.writeText(json.toString(), Charsets.UTF_8)
                 tmp.delete()

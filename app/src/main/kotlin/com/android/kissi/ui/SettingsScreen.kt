@@ -44,6 +44,7 @@ import com.android.kissi.GiftMilestones
 import com.android.kissi.R
 import com.android.kissi.audio.MicProbeResult
 import com.android.kissi.audio.PersonalModelRecord
+import com.android.kissi.ui.components.CozyAmbientBackdrop
 import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.KissIcons
 import com.android.kissi.ui.components.LocalCozyHaptics
@@ -102,13 +103,14 @@ fun SettingsScreen(
 
     val milestones = remember { GiftMilestones.allMilestones() }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
+    CozyAmbientBackdrop(modifier = modifier, glowStrength = 0.06f) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
         Text(
             text = stringResource(R.string.settings_title),
             style = MaterialTheme.typography.headlineMedium,
@@ -519,6 +521,7 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        }
     }
 
     if (showDeleteModelDialog) {

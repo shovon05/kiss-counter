@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.android.kissi.R
 import com.android.kissi.audio.RecordingMode
+import com.android.kissi.ui.components.CozyAmbientBackdrop
 import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.CozyModeSelector
 import com.android.kissi.ui.components.KissIcons
@@ -89,13 +90,14 @@ fun HomeScreen(
         ).value
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    CozyAmbientBackdrop(modifier = modifier, glowStrength = 0.09f) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
         // Formal centered header
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -174,13 +176,29 @@ fun HomeScreen(
                 else -> stringResource(R.string.btn_grant_permission)
             }
             Box(
-                modifier = Modifier.size(216.dp),
+                modifier = Modifier.size(236.dp),
                 contentAlignment = Alignment.Center
             ) {
+                // Soft outer ambient halo
                 Box(
                     modifier = Modifier
-                        .size(204.dp)
+                        .size(228.dp)
                         .scale(breathe)
+                        .background(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    Color.Transparent
+                                )
+                            ),
+                            shape = CircleShape
+                        )
+                )
+                // Gentle inner pillow halo
+                Box(
+                    modifier = Modifier
+                        .size(182.dp)
+                        .scale(if (reducedMotion) 1f else 0.98f + (breathe - 0.96f) * 0.45f)
                         .background(
                             brush = Brush.radialGradient(
                                 colors = listOf(
@@ -284,8 +302,8 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 VerticalDivider(
-                    modifier = Modifier.height(36.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant
+                    modifier = Modifier.height(34.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 )
                 StatColumn(
                     value = todayKisses.toString(),
@@ -293,8 +311,8 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
                 VerticalDivider(
-                    modifier = Modifier.height(36.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant
+                    modifier = Modifier.height(34.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                 )
                 StatColumn(
                     value = totalKisses.toString(),
@@ -302,6 +320,7 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
         }
     }
 }

@@ -5,10 +5,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -38,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -53,6 +57,7 @@ import com.android.kissi.audio.LiveRecordingState
 import com.android.kissi.audio.RecordingMode
 import com.android.kissi.audio.RecordingStatus
 import com.android.kissi.audio.formatDuration
+import com.android.kissi.ui.components.CozyAmbientBackdrop
 import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.FloatingHeartsOverlay
 import com.android.kissi.ui.components.KissIcons
@@ -110,8 +115,34 @@ fun RecordingScreen(
 
     val toggleInteraction = remember { MutableInteractionSource() }
     val stopInteraction = remember { MutableInteractionSource() }
+    val levelScale by animateFloatAsState(
+        targetValue = if (isPaused || reducedMotion) 1f else 0.92f + state.audioLevel.coerceIn(0f, 1f) * 0.24f,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "timerGlowScale"
+    )
+    val glowColor = MaterialTheme.colorScheme.primary
 
-    Box(modifier = modifier.fillMaxSize()) {
+    CozyAmbientBackdrop(modifier = modifier, glowStrength = 0.08f) {
+        if (!isPaused) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(levelScale)
+            ) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glowColor.copy(alpha = 0.07f + state.audioLevel.coerceIn(0f, 1f) * 0.08f),
+                            Color.Transparent
+                        ),
+                        center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.36f),
+                        radius = size.minDimension * 0.52f
+                    ),
+                    radius = size.minDimension * 0.52f,
+                    center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.36f)
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -162,8 +193,9 @@ fun RecordingScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            val channelLabel = if (state.channels >= 2) "Stereo" else "Mono"
             Text(
-                text = "${state.audioSourceName} · ${state.sampleRateHz / 1000} kHz PCM-16",
+                text = "${state.audioSourceName} · ${state.sampleRateHz / 1000} kHz $channelLabel PCM-16",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

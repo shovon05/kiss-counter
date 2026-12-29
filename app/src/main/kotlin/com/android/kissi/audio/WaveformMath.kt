@@ -47,26 +47,27 @@ object WaveformMath {
     fun extractWaveformBars(file: File, barCount: Int = 72): List<Float> {
         if (barCount <= 0 || !file.exists()) return emptyList()
         val format = WavFileFormat.readFormat(file) ?: return emptyList()
-        val totalSamples = format.dataSizeBytes / 2L
-        if (totalSamples <= 0L) return emptyList()
+        val blockAlign = format.blockAlign.coerceAtLeast(2)
+        val totalFrames = format.dataSizeBytes / blockAlign.toLong()
+        if (totalFrames <= 0L) return emptyList()
 
         val bars = FloatArray(barCount)
         val readBuffer = ByteArray(4096)
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                val samplesPerBar = maxOf(1L, totalSamples / barCount)
+                val framesPerBar = maxOf(1L, totalFrames / barCount)
                 for (barIdx in 0 until barCount) {
-                    val startSample = barIdx * samplesPerBar
-                    if (startSample >= totalSamples) break
-                    val remaining = totalSamples - startSample
-                    val windowSamples = minOf(samplesPerBar, remaining)
+                    val startFrame = barIdx * framesPerBar
+                    if (startFrame >= totalFrames) break
+                    val remaining = totalFrames - startFrame
+                    val windowFrames = minOf(framesPerBar, remaining)
                     // Stride inside long bars so loading 30-min WAV waveforms stays instant
-                    val stride = maxOf(1L, windowSamples / 256L)
+                    val stride = maxOf(1L, windowFrames / 256L)
                     var maxAmp = 0f
 
-                    if (stride == 1L && windowSamples * 2L <= readBuffer.size) {
-                        val byteLen = (windowSamples * 2L).toInt()
-                        raf.seek(WavFileFormat.HEADER_SIZE_BYTES + startSample * 2L)
+                    if (stride == 1L && windowFrames * blockAlign.toLong() <= readBuffer.size) {
+                        val byteLen = (windowFrames * blockAlign.toLong()).toInt()
+                        raf.seek(WavFileFormat.HEADER_SIZE_BYTES + startFrame * blockAlign.toLong())
                         raf.readFully(readBuffer, 0, byteLen)
                         var j = 0
                         while (j + 1 < byteLen) {
@@ -78,14 +79,18 @@ object WaveformMath {
                         }
                     } else {
                         var offset = 0L
-                        val samplePair = ByteArray(2)
-                        while (offset < windowSamples) {
-                            raf.seek(WavFileFormat.HEADER_SIZE_BYTES + (startSample + offset) * 2L)
-                            raf.readFully(samplePair, 0, 2)
-                            val s = (samplePair[0].toInt() and 0xFF) or
-                                (samplePair[1].toInt() shl 8)
-                            val amp = abs(s.toShort().toInt()) / PCM_16_DIVISOR
-                            if (amp > maxAmp) maxAmp = amp
+                        val frameBytes = ByteArray(blockAlign)
+                        while (offset < windowFrames) {
+                            raf.seek(WavFileFormat.HEADER_SIZE_BYTES + (startFrame + offset) * blockAlign.toLong())
+                            raf.readFully(frameBytes, 0, blockAlign)
+                            var j = 0
+                            while (j + 1 < blockAlign) {
+                                val s = (frameBytes[j].toInt() and 0xFF) or
+                                    (frameBytes[j + 1].toInt() shl 8)
+                                val amp = abs(s.toShort().toInt()) / PCM_16_DIVISOR
+                                if (amp > maxAmp) maxAmp = amp
+                                j += 2
+                            }
                             offset += stride
                         }
                     }
