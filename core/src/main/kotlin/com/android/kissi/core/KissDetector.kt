@@ -305,18 +305,19 @@ class KissDetector(
         val bestFeatures = peakFeatures ?: features
 
         val isPersonalizedMl = classifier != null && classifier !== AcousticFallbackClassifier
-        val meetsDuration = if (isPersonalizedMl) {
-            activeDurationMs in 20L..maxDurationMs
-        } else {
-            activeDurationMs in minDurationMs..maxDurationMs
-        }
-        val meetsStability = if (isPersonalizedMl) activeFrameCount >= 1 else activeFrameCount >= minConsecutiveFrames
+        // Even in personalized mode, require >= 40 ms (2 frames) so sudden 20 ms spikes never count.
+        val meetsDuration = activeDurationMs in minDurationMs..maxDurationMs
+        val meetsStability = activeFrameCount >= minConsecutiveFrames
         val meetsStage1Confidence = when {
             isPersonalizedMl -> aggregatedConfidence >= (confidenceThreshold() * 0.55f)
             classifier != null -> aggregatedConfidence >= (confidenceThreshold() * 0.72f)
             else -> aggregatedConfidence >= confidenceThreshold()
         }
         val isPeriodic = if (rejectPeriodic) checkAndRecordPeriodicity(onsetMs) else false
+        val isTonalOrSpike = bestFeatures.spectralFlatness < MIN_SPECTRAL_FLATNESS ||
+            bestFeatures.peakToneRatio > MAX_PEAK_TONE_RATIO ||
+            bestFeatures.crestFactor < MIN_CREST_FACTOR ||
+            bestFeatures.crestFactor > MAX_CREST_FACTOR
         val attachedToVoice = if (isPersonalizedMl) {
             false // Let the user's trained model decide kiss vs. speech context
         } else {
@@ -330,6 +331,7 @@ class KissDetector(
             meetsStability &&
             meetsStage1Confidence &&
             !isPeriodic &&
+            !isTonalOrSpike &&
             !attachedToVoice
         ) {
             // Dynamically size lookback from burst length + trailing gap so long kisses aren't clipped
@@ -346,6 +348,7 @@ class KissDetector(
             meetsStability &&
             meetsStage1Confidence &&
             !isPeriodic &&
+            !isTonalOrSpike &&
             !attachedToVoice &&
             (classifier == null || confirmedConfidence >= activeThreshold)
 
@@ -382,16 +385,23 @@ class KissDetector(
     ): Boolean {
         val isPersonalizedMl = classifier != null && classifier !== AcousticFallbackClassifier
         val minRms = minRmsThreshold()
+        val passesAntiToneAndSpike = features.spectralFlatness >= MIN_SPECTRAL_FLATNESS &&
+            features.peakToneRatio <= MAX_PEAK_TONE_RATIO &&
+            features.crestFactor in MIN_CREST_FACTOR..MAX_CREST_FACTOR
+        if (!passesAntiToneAndSpike) return false
+
         if (isPersonalizedMl) {
             // Recall-tuned Stage 1 so quiet/distant kisses reach the personalized classifier,
-            // while respecting the user's sensitivity setting.
+            // while still rejecting pure high-pitched tones, needle spikes, and sibilant hiss.
             val stage1Rms = lerp(0.011f, 0.0045f, sensitivity)
             val stage1Snr = lerp(2.15f, 1.45f, sensitivity)
             val stage1KissBand = lerp(0.22f, 0.14f, sensitivity)
             return features.rms >= minOf(stage1Rms, minRms * 0.65f) &&
                 snr >= stage1Snr &&
                 features.kissBandRatio >= stage1KissBand &&
-                features.voicedLowRatio <= 0.65f
+                features.voicedLowRatio <= 0.65f &&
+                features.fricativeHighRatio <= MAX_PERSONAL_FRICATIVE_HIGH_RATIO &&
+                features.spectralFlatness <= MAX_PERSONAL_SPECTRAL_FLATNESS
         }
         val recallScale = if (classifier != null) 0.80f else 1.0f
         val requiredSnr = snrThreshold() * 0.85f * recallScale
@@ -416,11 +426,23 @@ class KissDetector(
             features.fricativeHighRatio * 0.65f).coerceIn(0f, 1f)
         val bandScore = ((kissConcentration - 0.15f) / 0.55f).coerceIn(0f, 1f)
 
-        // Resonant lip-smacks are peaked (low flatness); fricatives ("f", "sh") & breath are flat
-        val tonalityScore = ((0.45f - features.spectralFlatness) / 0.35f).coerceIn(0f, 1f)
+        // Organic lip-smacks sit at moderate flatness (0.05–0.28). Pure tones (< 0.015) and
+        // flat noise/fricatives (> 0.45) both drop toward 0.
+        val tonalityScore = when {
+            features.spectralFlatness <= 0.05f ->
+                ((features.spectralFlatness - MIN_SPECTRAL_FLATNESS) / (0.05f - MIN_SPECTRAL_FLATNESS)).coerceIn(0f, 1f)
+            features.spectralFlatness <= 0.28f -> 1f
+            else -> ((0.46f - features.spectralFlatness) / 0.18f).coerceIn(0f, 1f)
+        }
 
-        // Impulsive bursts exhibit higher crest factor than sustained tones/noise
-        val crestScore = ((features.crestFactor - 1.25f) / 2.25f).coerceIn(0f, 1f)
+        // Physical kiss transients peak around crest 2.1–3.8. Steady pure tones (< 1.65) and
+        // needle-sharp pops/snaps (> 5.1) both drop to 0.
+        val crestScore = when {
+            features.crestFactor <= 2.10f ->
+                ((features.crestFactor - MIN_CREST_FACTOR) / (2.10f - MIN_CREST_FACTOR)).coerceIn(0f, 1f)
+            features.crestFactor <= 3.80f -> 1f
+            else -> ((MAX_CREST_FACTOR - features.crestFactor) / (MAX_CREST_FACTOR - 3.80f)).coerceIn(0f, 1f)
+        }
 
         return (0.25f * snrScore +
             0.35f * bandScore +
@@ -538,7 +560,13 @@ class KissDetector(
         private const val MIN_KISS_BAND_RATIO = 0.36f
         private const val MAX_VOICED_LOW_RATIO = 0.36f
         private const val MAX_FRICATIVE_HIGH_RATIO = 0.40f
+        private const val MAX_PERSONAL_FRICATIVE_HIGH_RATIO = 0.45f
+        private const val MIN_SPECTRAL_FLATNESS = 0.015f
         private const val MAX_SPECTRAL_FLATNESS = 0.40f
+        private const val MAX_PERSONAL_SPECTRAL_FLATNESS = 0.48f
+        private const val MAX_PEAK_TONE_RATIO = 0.78f
+        private const val MIN_CREST_FACTOR = 1.65f
+        private const val MAX_CREST_FACTOR = 5.10f
 
         private const val VOICED_MIN_RMS = 0.012f
         private const val VOICED_LOW_RATIO_THRESHOLD = 0.42f

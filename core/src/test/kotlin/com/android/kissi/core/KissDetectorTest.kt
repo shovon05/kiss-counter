@@ -315,4 +315,135 @@ class KissDetectorTest {
         assertTrue(strictThreshold > balancedThreshold, "Strict ($strictThreshold) must exceed Balanced ($balancedThreshold)")
         assertTrue(balancedThreshold > sensitiveThreshold, "Balanced ($balancedThreshold) must exceed Sensitive ($sensitiveThreshold)")
     }
+
+    @Test
+    fun `rejects high-pitched whistles chimes squeals and clinks in generic and personalized modes`() {
+        val alwaysYesPersonal = object : KissClassifier {
+            override val modelName: String = "personalized-v1"
+            override fun predictKissProbability(logMelPatch: FloatArray, features: AcousticFeatures): Float = 0.99f
+        }
+        val detectors = listOf(
+            "generic" to KissDetector(initialSensitivity = 0.85f).apply { start() },
+            "fallback" to KissDetector(classifier = AcousticFallbackClassifier, initialSensitivity = 0.85f).apply { start() },
+            "personalized" to KissDetector(classifier = alwaysYesPersonal, initialSensitivity = 0.85f).apply { start() }
+        )
+
+        val trail = (0 until 10).map { silenceFrame(seed = 500 + it) }
+        val whistle2400 = (0 until 5).map { f ->
+            FloatArray(frameSize) { i ->
+                0.28f * sin(2.0 * PI * 2400.0 * (f * frameSize + i) / sampleRate).toFloat()
+            }
+        } + trail
+        val rnd = Random(303)
+        val notifChime = (0 until 6).map { f ->
+            FloatArray(frameSize) { i ->
+                val sampleIdx = f * frameSize + i
+                val t = sampleIdx / sampleRate.toFloat()
+                val env = exp(-t / 0.08f)
+                (env * (0.24f * sin(2.0 * PI * 2637.0 * t).toFloat() +
+                    0.12f * sin(2.0 * PI * 3951.0 * t).toFloat()) +
+                    (rnd.nextFloat() * 2f - 1f) * 0.003f).coerceIn(-1f, 1f)
+            }
+        } + trail
+        val falsetto = (0 until 5).map { f ->
+            FloatArray(frameSize) { i ->
+                val t = (f * frameSize + i) / sampleRate.toFloat()
+                (0.22f * sin(2.0 * PI * 1100.0 * t).toFloat() +
+                    0.30f * sin(2.0 * PI * 2200.0 * t).toFloat() +
+                    0.14f * sin(2.0 * PI * 3300.0 * t).toFloat() +
+                    (rnd.nextFloat() * 2f - 1f) * 0.02f).coerceIn(-1f, 1f)
+            }
+        } + trail
+        val metalClink = (0 until 4).map { f ->
+            FloatArray(frameSize) { i ->
+                val t = (f * frameSize + i) / sampleRate.toFloat()
+                val env = exp(-t / 0.025f)
+                (env * (0.32f * sin(2.0 * PI * 3500.0 * t).toFloat() +
+                    0.22f * sin(2.0 * PI * 5800.0 * t).toFloat())).coerceIn(-1f, 1f)
+            }
+        } + trail
+
+        for ((label, det) in detectors) {
+            det.reset(); det.start()
+            assertEquals(0, feedFrames(det, whistle2400).count { it.detected }, "$label should reject 2.4 kHz whistle")
+            det.reset(); det.start()
+            assertEquals(0, feedFrames(det, notifChime).count { it.detected }, "$label should reject phone notification chime")
+            det.reset(); det.start()
+            assertEquals(0, feedFrames(det, falsetto).count { it.detected }, "$label should reject high-pitched falsetto squeal")
+            det.reset(); det.start()
+            assertEquals(0, feedFrames(det, metalClink).count { it.detected }, "$label should reject metallic clink")
+        }
+    }
+
+    @Test
+    fun `rejects sudden spikes mic pops finger snaps and 20ms bursts in both modes`() {
+        val alwaysYesPersonal = object : KissClassifier {
+            override val modelName: String = "personalized-v1"
+            override fun predictKissProbability(logMelPatch: FloatArray, features: AcousticFeatures): Float = 0.99f
+        }
+        val detectors = listOf(
+            "generic" to KissDetector(initialSensitivity = 0.90f).apply { start() },
+            "personalized" to KissDetector(classifier = alwaysYesPersonal, initialSensitivity = 0.90f).apply { start() }
+        )
+
+        val trail = (0 until 10).map { silenceFrame(seed = 700 + it) }
+        val micPop = listOf(
+            FloatArray(frameSize) { idx ->
+                when (idx) {
+                    120 -> 0.9f
+                    121 -> -0.7f
+                    122 -> 0.4f
+                    else -> 0.002f
+                }
+            },
+            FloatArray(frameSize) { idx ->
+                when (idx) {
+                    20 -> 0.85f
+                    21 -> -0.6f
+                    else -> 0.002f
+                }
+            }
+        ) + trail
+
+        val rnd = Random(404)
+        val snapFrame = FloatArray(frameSize) { i ->
+            if (i < 100) 0.002f
+            else {
+                val t = (i - 100) / sampleRate.toFloat()
+                (exp(-t / 0.0025f) * (0.6f * sin(2.0 * PI * 2600.0 * t).toFloat() +
+                    0.4f * (rnd.nextFloat() * 2f - 1f))).coerceIn(-1f, 1f)
+            }
+        }
+        val fingerSnap = listOf(snapFrame, snapFrame.copyOf()) + trail
+        val singleFrameSpike = listOf(kissFrame(0, totalFrames = 1, amplitude = 0.5f)) + trail
+
+        for ((label, det) in detectors) {
+            det.reset(); det.start()
+            assertEquals(0, feedFrames(det, micPop).count { it.detected }, "$label should reject mic pop impulse")
+            det.reset(); det.start()
+            assertEquals(0, feedFrames(det, fingerSnap).count { it.detected }, "$label should reject sharp finger snap")
+            det.reset(); det.start()
+            assertEquals(0, feedFrames(det, singleFrameSpike).count { it.detected }, "$label should reject 20ms single-frame spike")
+        }
+    }
+
+    @Test
+    fun `still detects realistic broad and close-attack kisses`() {
+        val rnd = Random(808)
+        val broadKiss = (0 until 5).map { f ->
+            val env = 0.35f * exp(-0.9f * (f / 5f))
+            FloatArray(frameSize) { i ->
+                val t = (f * frameSize + i) / sampleRate.toFloat()
+                val body = 0.35f * sin(2.0 * PI * 1650.0 * t).toFloat() +
+                    0.32f * sin(2.0 * PI * 2150.0 * t).toFloat() +
+                    0.28f * sin(2.0 * PI * 2780.0 * t).toFloat() +
+                    0.22f * sin(2.0 * PI * 3420.0 * t).toFloat() +
+                    (rnd.nextFloat() * 2f - 1f) * 0.42f
+                (body * env).coerceIn(-1f, 1f)
+            }
+        } + (0 until 10).map { silenceFrame(seed = 900 + it) }
+
+        val detector = KissDetector(initialSensitivity = 0.55f).apply { start() }
+        assertEquals(1, feedFrames(detector, broadKiss).count { it.detected })
+    }
 }

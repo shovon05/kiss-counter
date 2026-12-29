@@ -75,12 +75,29 @@ object AcousticFallbackClassifier : KissClassifier {
     override val modelName: String = "heuristic-fallback"
 
     override fun predictKissProbability(logMelPatch: FloatArray, features: AcousticFeatures): Float {
+        // Hard guard against pure whistles/beeps/chimes (near-zero flatness or ultra-narrow pitch)
+        // and sharp needle impulses / mic pops (extreme crest factor).
+        if (features.spectralFlatness < 0.015f ||
+            features.peakToneRatio > 0.78f ||
+            features.crestFactor < 1.65f ||
+            features.crestFactor > 5.10f
+        ) {
+            return 0f
+        }
         val kissConcentration = (features.kissBandRatio -
             features.voicedLowRatio * 0.85f -
             features.fricativeHighRatio * 0.70f).coerceIn(0f, 1f)
         val bandScore = ((kissConcentration - 0.18f) / 0.52f).coerceIn(0f, 1f)
-        val tonalityScore = ((0.42f - features.spectralFlatness) / 0.34f).coerceIn(0f, 1f)
-        val crestScore = ((features.crestFactor - 1.25f) / 2.25f).coerceIn(0f, 1f)
+        val tonalityScore = when {
+            features.spectralFlatness <= 0.05f -> ((features.spectralFlatness - 0.015f) / 0.035f).coerceIn(0f, 1f)
+            features.spectralFlatness <= 0.28f -> 1f
+            else -> ((0.44f - features.spectralFlatness) / 0.16f).coerceIn(0f, 1f)
+        }
+        val crestScore = when {
+            features.crestFactor <= 2.10f -> ((features.crestFactor - 1.65f) / 0.45f).coerceIn(0f, 1f)
+            features.crestFactor <= 3.80f -> 1f
+            else -> ((5.10f - features.crestFactor) / 1.30f).coerceIn(0f, 1f)
+        }
         return (0.50f * bandScore + 0.30f * tonalityScore + 0.20f * crestScore).coerceIn(0f, 1f)
     }
 }
