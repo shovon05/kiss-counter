@@ -102,6 +102,7 @@ class CalibrationSession(private val context: Context) {
     private var frameSequence = 0L
     private var lastCapturedPeakSeq = -100L
     private var pendingAutoCaptureCountdown = -1
+    private var consecutiveTriggerFrames = 0
     private var adaptiveNoiseFloor = 0.002f
     private var lastCaptureMs = 0L
 
@@ -255,6 +256,7 @@ class CalibrationSession(private val context: Context) {
         }
         synchronized(waveformRing) { waveformRing.clear() }
         pendingAutoCaptureCountdown = -1
+        consecutiveTriggerFrames = 0
         adaptiveNoiseFloor = 0.002f
         lastCaptureMs = 0L
         _state.update {
@@ -522,13 +524,24 @@ class CalibrationSession(private val context: Context) {
                         }
                     } else {
                         val triggerRms = maxOf(0.0045f, adaptiveNoiseFloor * 3.0f)
+                        val isKissLikeFrame = f.rms >= triggerRms &&
+                            f.kissBandRatio >= 0.20f &&
+                            f.voicedLowRatio <= 0.55f &&
+                            f.fricativeHighRatio <= 0.45f &&
+                            f.spectralFlatness in 0.015f..0.48f &&
+                            f.peakToneRatio <= 0.78f &&
+                            f.crestFactor in 1.65f..5.10f
+                        if (isKissLikeFrame) {
+                            consecutiveTriggerFrames++
+                        } else {
+                            consecutiveTriggerFrames = 0
+                        }
                         if (recentFrames.size >= extractor.numFrames &&
                             now - lastCaptureMs >= MIN_KISS_SPACING_MS &&
-                            f.rms >= triggerRms &&
-                            f.kissBandRatio >= 0.20f &&
-                            f.voicedLowRatio <= 0.55f
+                            consecutiveTriggerFrames >= MIN_AUTO_TRIGGER_FRAMES
                         ) {
                             pendingAutoCaptureCountdown = POST_TRIGGER_WAIT_FRAMES
+                            consecutiveTriggerFrames = 0
                         }
                     }
                 }
@@ -603,6 +616,7 @@ class CalibrationSession(private val context: Context) {
         private const val NEGATIVE_SECONDS = 15
         private const val MIN_KISS_SPACING_MS = 280L
         private const val POST_TRIGGER_WAIT_FRAMES = 5 // 100 ms @ 20 ms/frame for full peak + decay
+        private const val MIN_AUTO_TRIGGER_FRAMES = 2  // Rejects single-frame sudden spikes during calibration
         private const val MANUAL_HISTORY_FRAMES = 100  // 2.0 s @ 20 ms
         private const val MANUAL_SEARCH_FRAMES = 70    // 1.4 s lookback for human tap delay
         private const val MANUAL_MIN_RMS = 0.0025f

@@ -23,7 +23,10 @@ import kotlin.math.sqrt
  * @property kissBandRatio Fraction of spectral energy in `1406–4312 Hz` (lip-smack kiss resonance).
  * @property fricativeHighRatio Fraction of spectral energy in `4344–7812 Hz` (`f`, `s`, `sh`, hiss, rustle).
  * @property spectralFlatness Wiener entropy in `[0.0f, 1.0f]`; flat noise/fricatives score high,
- *   peaked resonant kiss bursts score low.
+ *   peaked resonant kiss bursts score moderate (`0.04–0.32`), while pure whistles/chimes sit near `0.0`.
+ * @property peakToneRatio Fraction of kiss-band (`1406–4312 Hz`) energy concentrated in the single
+ *   narrowest 3-bin (~94 Hz) peak; separates pure whistles/beeps/clinks (`> 0.80`) from broader
+ *   lip-smack resonances (`0.25–0.68`).
  */
 data class AcousticFeatures(
     val rms: Float,
@@ -34,7 +37,8 @@ data class AcousticFeatures(
     val voicedLowRatio: Float = 0f,
     val kissBandRatio: Float = 0f,
     val fricativeHighRatio: Float = 0f,
-    val spectralFlatness: Float = 0f
+    val spectralFlatness: Float = 0f,
+    val peakToneRatio: Float = 0f
 )
 
 /**
@@ -113,6 +117,7 @@ object AcousticFeatureExtractor {
         var kissBandRatio = 0f
         var fricativeHighRatio = 0f
         var spectralFlatness = 0f
+        var peakToneRatio = 0f
 
         if (rms > EPSILON) {
             val scratch = scratchLocal.get()
@@ -139,6 +144,8 @@ object AcousticFeatureExtractor {
             var logSum = 0.0
             var binCount = 0
 
+            val kissBinCount = KISS_BIN_END - KISS_BIN_START + 1
+            val kissPowers = DoubleArray(kissBinCount)
             for (k in LOW_BIN_START..HIGH_BIN_END) {
                 val p = (re[k] * re[k] + im[k] * im[k]).toDouble()
                 totalEnergy += p
@@ -146,7 +153,10 @@ object AcousticFeatureExtractor {
                 binCount++
                 when (k) {
                     in LOW_BIN_START..LOW_BIN_END -> lowEnergy += p
-                    in KISS_BIN_START..KISS_BIN_END -> kissEnergy += p
+                    in KISS_BIN_START..KISS_BIN_END -> {
+                        kissEnergy += p
+                        kissPowers[k - KISS_BIN_START] = p
+                    }
                     in HIGH_BIN_START..HIGH_BIN_END -> highEnergy += p
                 }
             }
@@ -159,6 +169,15 @@ object AcousticFeatureExtractor {
                 val geomMean = exp(logSum / binCount)
                 spectralFlatness = (geomMean / arithMean).toFloat().coerceIn(0f, 1f)
             }
+
+            if (kissEnergy > 1e-10 && kissBinCount >= 3) {
+                var maxCluster = 0.0
+                for (i in 0..kissBinCount - 3) {
+                    val cluster = kissPowers[i] + kissPowers[i + 1] + kissPowers[i + 2]
+                    if (cluster > maxCluster) maxCluster = cluster
+                }
+                peakToneRatio = (maxCluster / kissEnergy).toFloat().coerceIn(0f, 1f)
+            }
         }
 
         return AcousticFeatures(
@@ -170,7 +189,8 @@ object AcousticFeatureExtractor {
             voicedLowRatio = voicedLowRatio,
             kissBandRatio = kissBandRatio,
             fricativeHighRatio = fricativeHighRatio,
-            spectralFlatness = spectralFlatness
+            spectralFlatness = spectralFlatness,
+            peakToneRatio = peakToneRatio
         )
     }
 
