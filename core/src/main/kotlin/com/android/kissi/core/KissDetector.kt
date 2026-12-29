@@ -57,9 +57,13 @@ class KissDetector(
     private var maxConfidence: Float = 0f
     private var peakFeatures: AcousticFeatures? = null
 
-    // Rolling PCM window larger than patch size so we center on the burst peak even after trailing silence
-    private val contextCapacity = logMelExtractor.numFrames * 2
-    private val recentFrames = ArrayDeque<FloatArray>(contextCapacity)
+    // Rolling PCM ring larger than patch size so we center on the burst peak even after trailing silence
+    // Reuses fixed FloatArray slots to stay allocation-free during live capture.
+    private val contextCapacity = logMelExtractor.numFrames * 3
+    private val frameRing = ArrayList<FloatArray>(contextCapacity)
+    private var ringWriteIndex = 0
+    private var ringCount = 0
+    private var trailingGapFrames = 0
 
     // Cooldown and long-audio refractory state
     private var cooldownUntilMs: Long = 0L
@@ -107,7 +111,10 @@ class KissDetector(
         lastVoicedMs = -10_000L
         burstFollowedByVoice = false
         recentBurstOnsets.clear()
-        recentFrames.clear()
+        frameRing.clear()
+        ringWriteIndex = 0
+        ringCount = 0
+        trailingGapFrames = 0
         state = DetectorState.INITIALIZED
     }
 
@@ -152,10 +159,7 @@ class KissDetector(
         elapsedMs += frameDurationMs
 
         if (classifier != null) {
-            if (recentFrames.size >= contextCapacity) {
-                recentFrames.removeFirst()
-            }
-            recentFrames.addLast(frame.copyOf())
+            pushRecentFrame(frame)
         }
 
         val isVoicedFrame = features.rms >= VOICED_MIN_RMS &&
@@ -218,6 +222,7 @@ class KissDetector(
                     burstStartMs = frameStartMs
                     lastActiveMs = elapsedMs
                     activeFrameCount = 1
+                    trailingGapFrames = 0
                     confidenceSum = frameConfidence
                     maxConfidence = frameConfidence
                     peakFeatures = features
@@ -238,6 +243,7 @@ class KissDetector(
                 if (isCandidateFrame) {
                     lastActiveMs = elapsedMs
                     activeFrameCount++
+                    trailingGapFrames = 0
                     confidenceSum += frameConfidence
                     if (frameConfidence > maxConfidence) {
                         maxConfidence = frameConfidence
@@ -262,6 +268,7 @@ class KissDetector(
                     )
                 } else {
                     val gapMs = elapsedMs - lastActiveMs
+                    trailingGapFrames++
                     if (gapMs <= maxGapMs) {
                         // Allow short intra-kiss dip (<= 100 ms per KISS_EVENT.md)
                         DetectionResult(
@@ -272,7 +279,7 @@ class KissDetector(
                             features = features
                         )
                     } else {
-                        // Gap exceeded 100 ms: evaluate candidate burst
+                        // Gap exceeded maxGapMs: evaluate candidate burst
                         evaluateCompletedBurst(features)
                     }
                 }
@@ -316,6 +323,7 @@ class KissDetector(
             (onsetMs - lastVoicedMs) in 0L..VOICED_CONTEXT_MS || burstFollowedByVoice
         }
 
+        val activeThreshold = effectiveClassifierThreshold()
         val confirmedConfidence = if (
             classifier != null &&
             meetsDuration &&
@@ -324,9 +332,11 @@ class KissDetector(
             !isPeriodic &&
             !attachedToVoice
         ) {
-            // Center patch on the energy peak so inference matches CalibrationSession training alignment
-            val windowList = recentFrames.toList()
-            val searchStart = (windowList.size - logMelExtractor.numFrames - 6).coerceAtLeast(0)
+            // Dynamically size lookback from burst length + trailing gap so long kisses aren't clipped
+            val windowList = snapshotRecentFrames()
+            val lookbackFrames = (activeFrameCount + trailingGapFrames + 4)
+                .coerceAtLeast(logMelExtractor.numFrames)
+            val searchStart = (windowList.size - lookbackFrames).coerceAtLeast(0)
             val patch = logMelExtractor.extractPeakCenteredPatch(windowList, searchStart)
             classifier.predictKissProbability(patch, bestFeatures)
         } else {
@@ -337,7 +347,7 @@ class KissDetector(
             meetsStage1Confidence &&
             !isPeriodic &&
             !attachedToVoice &&
-            (classifier == null || confirmedConfidence >= classifierThreshold)
+            (classifier == null || confirmedConfidence >= activeThreshold)
 
         resetBurstState()
 
@@ -373,10 +383,14 @@ class KissDetector(
         val isPersonalizedMl = classifier != null && classifier !== AcousticFallbackClassifier
         val minRms = minRmsThreshold()
         if (isPersonalizedMl) {
-            // Recall-tuned Stage 1 so quiet/distant kisses always reach the personalized classifier
-            return features.rms >= minOf(0.0055f, minRms * 0.50f) &&
-                snr >= 1.65f &&
-                features.kissBandRatio >= 0.16f &&
+            // Recall-tuned Stage 1 so quiet/distant kisses reach the personalized classifier,
+            // while respecting the user's sensitivity setting.
+            val stage1Rms = lerp(0.011f, 0.0045f, sensitivity)
+            val stage1Snr = lerp(2.15f, 1.45f, sensitivity)
+            val stage1KissBand = lerp(0.22f, 0.14f, sensitivity)
+            return features.rms >= minOf(stage1Rms, minRms * 0.65f) &&
+                snr >= stage1Snr &&
+                features.kissBandRatio >= stage1KissBand &&
                 features.voicedLowRatio <= 0.65f
         }
         val recallScale = if (classifier != null) 0.80f else 1.0f
@@ -412,19 +426,6 @@ class KissDetector(
             0.35f * bandScore +
             0.22f * tonalityScore +
             0.18f * crestScore).coerceIn(0f, 1f)
-    }
-
-    private fun bandScore(
-        value: Float,
-        lowStart: Float,
-        idealLow: Float,
-        idealHigh: Float,
-        highEnd: Float
-    ): Float = when {
-        value <= lowStart || value >= highEnd -> 0f
-        value in idealLow..idealHigh -> 1f
-        value < idealLow -> (value - lowStart) / (idealLow - lowStart)
-        else -> (highEnd - value) / (highEnd - idealHigh)
     }
 
     private fun checkAndRecordPeriodicity(onsetMs: Long): Boolean {
@@ -465,10 +466,50 @@ class KissDetector(
         burstStartMs = 0L
         lastActiveMs = 0L
         activeFrameCount = 0
+        trailingGapFrames = 0
         confidenceSum = 0f
         maxConfidence = 0f
         peakFeatures = null
         burstFollowedByVoice = false
+    }
+
+    private fun pushRecentFrame(frame: FloatArray) {
+        if (frameRing.size < contextCapacity) {
+            frameRing.add(frame.copyOf())
+            ringWriteIndex = (ringWriteIndex + 1) % contextCapacity
+            ringCount = frameRing.size
+            return
+        }
+        val slot = frameRing[ringWriteIndex]
+        if (slot.size == frame.size) {
+            frame.copyInto(slot)
+        } else {
+            frameRing[ringWriteIndex] = frame.copyOf()
+        }
+        ringWriteIndex = (ringWriteIndex + 1) % contextCapacity
+        if (ringCount < contextCapacity) ringCount++
+    }
+
+    private fun snapshotRecentFrames(): List<FloatArray> {
+        if (ringCount == 0) return emptyList()
+        val result = ArrayList<FloatArray>(ringCount)
+        val start = if (ringCount < contextCapacity) 0 else ringWriteIndex
+        for (i in 0 until ringCount) {
+            result.add(frameRing[(start + i) % contextCapacity])
+        }
+        return result
+    }
+
+    /**
+     * Adjusts the Stage-2 classifier threshold using the user's sensitivity slider so
+     * Strict/Balanced/Sensitive visibly tunes recall vs. false alarms in Personalized mode too.
+     */
+    internal fun effectiveClassifierThreshold(): Float {
+        if (classifier == null) return classifierThreshold
+        val isPersonalizedMl = classifier !== AcousticFallbackClassifier
+        if (!isPersonalizedMl) return classifierThreshold
+        val offset = lerp(0.17f, -0.19f, sensitivity)
+        return (classifierThreshold + offset).coerceIn(0.28f, 0.85f)
     }
 
     private fun confidenceThreshold(): Float = lerp(0.84f, 0.60f, sensitivity)

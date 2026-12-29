@@ -61,6 +61,20 @@ class Resampler48To16Test {
         assertEquals(0.5f, avg, 0.01f)
     }
 
+    @Test
+    fun `processStereoInterleaved downmixes cleanly and emits exact 320-sample frames`() {
+        val frames = mutableListOf<FloatArray>()
+        val resampler = Resampler48To16 { frames.add(it) }
+        // 4,800 stereo frames = 9,600 interleaved samples -> 5 frames of 320 mono 16 kHz samples
+        val stereo = ShortArray(9_600) { i -> if (i % 2 == 0) 20_000 else 12_000 }
+        resampler.processStereoInterleaved(stereo)
+        assertEquals(5, frames.size)
+        assertTrue(frames.all { it.size == 320 })
+        // Average of (20000 + 12000) / 2 = 16000 / 32768 ~= 0.488
+        val avg = frames.last().average().toFloat()
+        assertEquals(16_000f / 32_768f, avg, 0.01f)
+    }
+
     private fun rms(values: List<Float>): Float {
         if (values.isEmpty()) return 0f
         val sumSq = values.sumOf { (it * it).toDouble() }

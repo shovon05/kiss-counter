@@ -139,13 +139,19 @@ class MainActivity : ComponentActivity() {
             showCalibration = savedInstanceState.getBoolean(KEY_SHOW_CALIBRATION, false)
         }
 
-        val recovered = store.recoverAndReload()
-        if (recovered > 0) {
-            homeBannerMessage = resources.getQuantityString(
-                R.plurals.recovered_recordings_notice,
-                recovered,
-                recovered
-            )
+        // Recover any interrupted recordings asynchronously so cold start never stalls UI
+        thread(start = true, isDaemon = true, name = "KissRecoverOnBoot") {
+            val recovered = store.recoverAndReload()
+            if (recovered > 0) {
+                val msg = resources.getQuantityString(
+                    R.plurals.recovered_recordings_notice,
+                    recovered,
+                    recovered
+                )
+                runOnUiThread {
+                    homeBannerMessage = msg
+                }
+            }
         }
 
         refreshPrefsState()
@@ -433,7 +439,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (::calibrationSession.isInitialized) {
-            calibrationSession.stopCapture()
+            calibrationSession.pauseForBackground()
         }
     }
 

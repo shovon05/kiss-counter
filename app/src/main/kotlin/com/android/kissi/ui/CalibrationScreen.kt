@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,7 +43,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,8 +61,10 @@ import com.android.kissi.R
 import com.android.kissi.audio.CalibrationRoundSpec
 import com.android.kissi.audio.CalibrationStep
 import com.android.kissi.audio.CalibrationUiState
+import com.android.kissi.ui.components.CozyAmbientBackdrop
 import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.KissIcons
+import com.android.kissi.ui.components.LiveWaveformView
 import com.android.kissi.ui.components.LocalCozyHaptics
 import com.android.kissi.ui.components.cozyPressScale
 
@@ -78,7 +83,19 @@ fun CalibrationScreen(
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalCozyHaptics.current
-    BackHandler(onBack = onBack)
+    var showDiscardDialog by remember { mutableStateOf(false) }
+    val hasProgress = state.step == CalibrationStep.CAPTURING_KISS_ROUND ||
+        state.step == CalibrationStep.REST_BETWEEN_ROUNDS ||
+        state.step == CalibrationStep.CAPTURING_NEGATIVES
+
+    val requestExit = {
+        if (hasProgress && (state.roundIndex > 0 || state.capturedInRound > 0)) {
+            showDiscardDialog = true
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(onBack = requestExit)
 
     LaunchedEffect(state.burstTrigger) {
         if (state.burstTrigger > 0) {
@@ -91,7 +108,7 @@ fun CalibrationScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = Color.Transparent,
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -104,7 +121,7 @@ fun CalibrationScreen(
                     IconButton(
                         onClick = {
                             haptics?.softTap()
-                            onBack()
+                            requestExit()
                         }
                     ) {
                         Icon(
@@ -119,13 +136,14 @@ fun CalibrationScreen(
             )
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 24.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        CozyAmbientBackdrop(glowStrength = 0.08f) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
             AnimatedContent(
                 targetState = state.step,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -145,6 +163,8 @@ fun CalibrationScreen(
                         captured = state.capturedInRound,
                         target = state.targetInRound,
                         audioLevel = state.audioLevel,
+                        waveformBars = state.waveformBars,
+                        feedbackMessage = state.feedbackMessage,
                         onMarkManual = {
                             haptics?.press()
                             onMarkManualKiss()
@@ -167,7 +187,8 @@ fun CalibrationScreen(
                     CalibrationStep.CAPTURING_NEGATIVES -> NegativeRoundStep(
                         round = currentRound,
                         secondsLeft = state.negativeRemainingSeconds,
-                        audioLevel = state.audioLevel
+                        audioLevel = state.audioLevel,
+                        waveformBars = state.waveformBars
                     )
 
                     CalibrationStep.TRAINING -> TrainingStep()
@@ -216,6 +237,39 @@ fun CalibrationScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
+        }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("Leave calibration?") },
+            text = { Text("Your current rounds won't be saved yet.") },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        haptics?.softTap()
+                        showDiscardDialog = false
+                    }
+                ) {
+                    Text("Keep going")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics?.confirm()
+                        showDiscardDialog = false
+                        onBack()
+                    }
+                ) {
+                    Text(
+                        text = "Leave",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        )
     }
 }
 
@@ -296,6 +350,8 @@ private fun CaptureRoundStep(
     captured: Int,
     target: Int,
     audioLevel: Float,
+    waveformBars: List<Float>,
+    feedbackMessage: String?,
     onMarkManual: () -> Unit,
     onRedo: () -> Unit
 ) {
@@ -331,7 +387,7 @@ private fun CaptureRoundStep(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 12.dp)
         )
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
         ProgressRing(
             progress = progress,
@@ -340,7 +396,36 @@ private fun CaptureRoundStep(
             subText = "kisses captured"
         )
 
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(14.dp))
+        LiveWaveformView(
+            bars = waveformBars,
+            height = 48.dp,
+            maxBars = 36,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Box(
+            modifier = Modifier.height(30.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (feedbackMessage != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiaryContainer
+                ) {
+                    Text(
+                        text = feedbackMessage,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
 
         Surface(
             modifier = Modifier
@@ -421,7 +506,8 @@ private fun RestStep(
 private fun NegativeRoundStep(
     round: CalibrationRoundSpec,
     secondsLeft: Int,
-    audioLevel: Float
+    audioLevel: Float,
+    waveformBars: List<Float>
 ) {
     val progress by animateFloatAsState(
         targetValue = ((15 - secondsLeft).toFloat() / 15f).coerceIn(0f, 1f),
@@ -452,12 +538,19 @@ private fun NegativeRoundStep(
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 16.dp)
         )
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(28.dp))
         ProgressRing(
             progress = progress,
             audioLevel = audioLevel,
             centerText = "${secondsLeft}s",
             subText = "left"
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        LiveWaveformView(
+            bars = waveformBars,
+            height = 52.dp,
+            maxBars = 36,
+            modifier = Modifier.padding(horizontal = 16.dp)
         )
     }
 }

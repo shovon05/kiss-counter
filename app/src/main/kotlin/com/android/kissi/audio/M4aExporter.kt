@@ -14,7 +14,8 @@ import java.io.FileInputStream
  */
 object M4aExporter {
     private const val MIME_AAC = MediaFormat.MIMETYPE_AUDIO_AAC
-    private const val BIT_RATE_BPS = 128_000
+    private const val MONO_BIT_RATE_BPS = 128_000
+    private const val STEREO_BIT_RATE_BPS = 192_000
     private const val CODEC_TIMEOUT_US = 10_000L
 
     fun exportToM4a(wavFile: File, outputFile: File): File {
@@ -28,13 +29,14 @@ object M4aExporter {
         val tempFile = File(outputFile.parentFile, "${outputFile.name}.tmp")
         if (tempFile.exists()) tempFile.delete()
 
+        val bitRate = if (format.channels >= 2) STEREO_BIT_RATE_BPS else MONO_BIT_RATE_BPS
         val mediaFormat = MediaFormat.createAudioFormat(
             MIME_AAC,
             format.sampleRateHz,
             format.channels
         ).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, BIT_RATE_BPS)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
         }
 
@@ -55,6 +57,7 @@ object M4aExporter {
             var inputDone = false
             var outputDone = false
             var framesFed = 0L
+            var lastPtsUs = -1L
 
             BufferedInputStream(FileInputStream(wavFile)).use { input ->
                 // Skip 44-byte WAV header
@@ -115,6 +118,11 @@ object M4aExporter {
                             ) {
                                 outBuf.position(bufferInfo.offset)
                                 outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                // Guard against duplicate/non-monotonic PTS from vendor AAC encoders
+                                if (bufferInfo.presentationTimeUs <= lastPtsUs) {
+                                    bufferInfo.presentationTimeUs = lastPtsUs + 1L
+                                }
+                                lastPtsUs = bufferInfo.presentationTimeUs
                                 muxer.writeSampleData(trackIndex, outBuf, bufferInfo)
                             }
                             codec.releaseOutputBuffer(outIdx, false)

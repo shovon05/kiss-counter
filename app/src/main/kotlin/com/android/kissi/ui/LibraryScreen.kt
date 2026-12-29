@@ -59,6 +59,7 @@ import com.android.kissi.audio.RecordingMode
 import com.android.kissi.audio.WaveformMath
 import com.android.kissi.audio.formatDuration
 import com.android.kissi.audio.formatFileSize
+import com.android.kissi.ui.components.CozyAmbientBackdrop
 import com.android.kissi.ui.components.CozyCard
 import com.android.kissi.ui.components.KissIcons
 import com.android.kissi.ui.components.LocalCozyHaptics
@@ -196,9 +197,14 @@ fun LibraryScreen(
             }
             return
         }
+        val useCleanForItem = if (selectedId == item.id) playCleanCopy else false
+        if (selectedId != item.id) {
+            playCleanCopy = false
+            scrubPreviewFraction = null
+        }
         loadAndStartPlayer(
             item = item,
-            useClean = playCleanCopy,
+            useClean = useCleanForItem,
             startPositionMs = 0L,
             autoPlay = true
         )
@@ -244,11 +250,12 @@ fun LibraryScreen(
         seekToMs(item, targetMs)
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp)
-    ) {
+    CozyAmbientBackdrop(modifier = modifier, glowStrength = 0.06f) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp)
+        ) {
         Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = stringResource(R.string.nav_library),
@@ -439,8 +446,9 @@ fun LibraryScreen(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh
                             ) {
+                                val chLabel = if (item.channels >= 2) "Stereo" else "Mono"
                                 Text(
-                                    text = "${item.audioSourceName} · ${item.sampleRateHz / 1000} kHz",
+                                    text = "${item.audioSourceName} · ${item.sampleRateHz / 1000} kHz $chLabel",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -548,9 +556,9 @@ fun LibraryScreen(
                                         ) {
                                             Text(
                                                 text = if (playCleanCopy) {
-                                                    stringResource(R.string.noise_source_clean)
+                                                    "Playing: ${stringResource(R.string.noise_source_clean)}"
                                                 } else {
-                                                    stringResource(R.string.noise_source_original)
+                                                    "Playing: ${stringResource(R.string.noise_source_original)}"
                                                 },
                                                 maxLines = 1
                                             )
@@ -633,6 +641,7 @@ fun LibraryScreen(
                     }
                 }
             }
+        }
         }
     }
 

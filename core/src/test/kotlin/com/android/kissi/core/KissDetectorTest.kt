@@ -266,4 +266,53 @@ class KissDetectorTest {
 
         assertEquals(0, feedFrames(detector, laughFrames).count { it.detected })
     }
+
+    @Test
+    fun `HighPassFilter removes DC and attenuates 40 Hz rumble while preserving 2400 Hz kiss`() {
+        val hp = HighPassFilter(sampleRateHz = 16_000f, cutoffHz = 75f)
+        // Feed DC + 40 Hz rumble for 160 ms
+        var rumbleOutSq = 0.0
+        repeat(8) { f ->
+            val frame = FloatArray(frameSize) { i ->
+                val t = (f * frameSize + i) / 16_000.0
+                (0.3f + 0.4f * sin(2.0 * PI * 40.0 * t)).toFloat()
+            }
+            hp.processInPlace(frame)
+            if (f >= 4) {
+                for (s in frame) rumbleOutSq += s * s
+            }
+        }
+        val rumbleRms = kotlin.math.sqrt(rumbleOutSq / (4 * frameSize))
+        assertTrue(rumbleRms < 0.22, "Expected DC/40Hz attenuation, got rms=$rumbleRms")
+
+        hp.reset()
+        val kiss = FloatArray(frameSize) { i ->
+            0.4f * sin(2.0 * PI * 2400.0 * i / 16_000.0).toFloat()
+        }
+        hp.processInPlace(kiss)
+        val kissRms = kotlin.math.sqrt(kiss.sumOf { (it * it).toDouble() } / kiss.size)
+        assertTrue(kissRms > 0.26, "Expected 2.4 kHz kiss preserved, got rms=$kissRms")
+    }
+
+    @Test
+    fun `personalized classifier threshold responds to sensitivity slider`() {
+        val dummyClf = LogisticKissClassifier(
+            weights = FloatArray(LogMelExtractor().featureCount) { 0f },
+            bias = 0f,
+            modelName = "personalized-v1"
+        )
+        val detector = KissDetector(
+            classifier = dummyClf,
+            classifierThreshold = 0.55f,
+            initialSensitivity = 0.0f
+        )
+        val strictThreshold = detector.effectiveClassifierThreshold()
+        detector.setSensitivity(0.5f)
+        val balancedThreshold = detector.effectiveClassifierThreshold()
+        detector.setSensitivity(1.0f)
+        val sensitiveThreshold = detector.effectiveClassifierThreshold()
+
+        assertTrue(strictThreshold > balancedThreshold, "Strict ($strictThreshold) must exceed Balanced ($balancedThreshold)")
+        assertTrue(balancedThreshold > sensitiveThreshold, "Balanced ($balancedThreshold) must exceed Sensitive ($sensitiveThreshold)")
+    }
 }

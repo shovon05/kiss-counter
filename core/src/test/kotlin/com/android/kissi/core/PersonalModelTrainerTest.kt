@@ -119,4 +119,48 @@ class PersonalModelTrainerTest {
         assertTrue(patches.size >= 4)
         assertTrue(patches.all { it.size == extractor.featureCount })
     }
+
+    @Test
+    fun `extractPeakCenteredPatch ignores loud low-frequency thump and selects kiss transient`() {
+        val thump = List(6) { f ->
+            FloatArray(frameSize) { i ->
+                0.35f * sin(2.0 * PI * 75.0 * (f * frameSize + i) / sr).toFloat()
+            }
+        }
+        val gap = List(6) { FloatArray(frameSize) { 0.001f } }
+        val kiss = List(5) { f ->
+            FloatArray(frameSize) { i ->
+                val t = (f * frameSize + i) / sr
+                0.28f * sin(2.0 * PI * 2600.0 * t).toFloat()
+            }
+        }
+        val tail = List(12) { FloatArray(frameSize) { 0.001f } }
+        val patch = extractor.extractPeakCenteredPatch(thump + gap + kiss + tail, searchStartIndex = 0)
+        // High-frequency mel bins (indices 12..23) should carry strong kiss energy
+        var highSum = 0.0
+        var lowSum = 0.0
+        for (t in 0 until extractor.numFrames) {
+            val row = t * extractor.numMels
+            for (m in 0 until 6) lowSum += patch[row + m]
+            for (m in 12 until 22) highSum += patch[row + m]
+        }
+        assertTrue(
+            highSum / 10.0 > lowSum / 6.0,
+            "Kiss-weighted peak search should center on the 2.6 kHz kiss rather than the 75 Hz thump"
+        )
+    }
+
+    @Test
+    fun `extractNegativePatches adds hard negatives around energetic bursts chronologically`() {
+        val frames = MutableList(60) { FloatArray(frameSize) { 0.006f } }
+        // Inject sharp non-kiss clap/tap burst at frame 15 and frame 45
+        for (idx in listOf(15, 45)) {
+            frames[idx] = FloatArray(frameSize) { i ->
+                0.4f * sin(2.0 * PI * 1800.0 * i / sr).toFloat()
+            }
+        }
+        val patches = PersonalModelTrainer.extractNegativePatches(frames, extractor, strideFrames = 10, minRms = 0.004f)
+        // Should contain more patches than plain stride-10 count (5)
+        assertTrue(patches.size > 5, "Expected peak-centered hard negatives to be added, got ${patches.size}")
+    }
 }

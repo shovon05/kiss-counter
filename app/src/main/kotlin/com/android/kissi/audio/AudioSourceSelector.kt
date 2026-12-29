@@ -24,6 +24,16 @@ data class OpenedAudioRecorder(
  */
 object AudioSourceSelector {
 
+    /**
+     * Shared gentle detector preamp gain so calibration and live recording match 1:1.
+     * The original recorded WAV file is never amplified or modified.
+     */
+    fun detectorGainForSource(sourceName: String): Float = when (sourceName) {
+        "UNPROCESSED" -> 2.2f
+        "VOICE_RECOGNITION" -> 1.35f
+        else -> 1.0f
+    }
+
     fun supportsUnprocessed(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager

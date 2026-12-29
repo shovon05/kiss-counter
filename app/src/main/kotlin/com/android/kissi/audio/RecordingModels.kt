@@ -54,6 +54,7 @@ data class LiveRecordingState(
     val burstTrigger: Int = 0,
     val audioSourceName: String = "MIC",
     val sampleRateHz: Int = RecordingMetadata.DEFAULT_SAMPLE_RATE_HZ,
+    val channels: Int = RecordingMetadata.DEFAULT_CHANNELS,
     val noticeMessage: String? = null,
     val errorMessage: String? = null,
     val lastFinishedRecordingId: String? = null
