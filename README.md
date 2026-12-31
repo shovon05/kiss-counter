@@ -2,6 +2,8 @@
 
 An open-source, fully offline Android voice recorder whose headline feature is live on-device kiss counting (`com.android.kissi`).
 
+Part of my machine learning projects — exploring lightweight, fully on-device audio classification and personalized model training in pure Kotlin.
+
 - **Fully offline**: Zero `INTERNET` permission (enforced automatically by CI). Recordings, kiss timestamps, and your personal model stay in private app storage with `android:allowBackup="false"`.
 - **Material 3 Expressive UI**: Jetpack Compose with wallpaper dynamic colors on Android 12+ (warm rose light/dark fallback on API 24–30), soft haptics, and system reduced-motion support.
 - **License**: [Apache-2.0](LICENSE).
@@ -22,12 +24,6 @@ An open-source, fully offline Android voice recorder whose headline feature is l
   - **Generic mode**: Two-stage `:core` pipeline (`150 ms` cooldown, `60 ms` gap merge, spectral-band + voiced-context rejection, `12×24` log-mel features, pluggable classifier).
   - **Personalized mode**: Guided offline calibration (`5 × 10` kisses at varied distances + `15 s` "Not kisses" round) trained directly on the phone with distance-invariant CMVN normalization, delayed manual-tap peak lookback, held-out round validation, **Retrain**, and **Delete**. Works in airplane mode.
 - **Gift Personalization & Milestones**: Recipient name, love note, milestones, sensitivity slider, cozy haptics toggle, and kiss jar reset in Settings.
-
----
-
-## Screenshots
-
-*Add screenshots from your phone build here.*
 
 ---
 
